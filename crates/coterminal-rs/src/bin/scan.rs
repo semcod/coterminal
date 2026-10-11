@@ -170,16 +170,24 @@ fn detect_terminal_app(
                     return "gnome-terminal".to_string();
                 } else if c.contains("xterm") {
                     return "xterm".to_string();
+                } else if c.contains("tmux") {
+                    return "tmux".to_string();
+                } else if c.contains("screen") {
+                    return "screen".to_string();
                 } else if c.contains("alacritty") {
                     return "alacritty".to_string();
                 } else if c.contains("kitty") {
                     return "kitty".to_string();
+                } else if c.contains("wezterm") {
+                    return "wezterm".to_string();
                 } else if c.contains("konsole") {
                     return "konsole".to_string();
                 } else if c.contains("xfce4") {
                     return "xfce4-terminal".to_string();
                 } else if c.contains("ptyxis") {
                     return "ptyxis".to_string();
+                } else if c.contains("pycharm") || c.contains("idea") {
+                    return "pycharm".to_string();
                 }
             }
             curr = ppid;
