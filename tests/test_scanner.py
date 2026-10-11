@@ -609,11 +609,21 @@ def test_rust_scanner_and_fallback(monkeypatch):
     # 1. Test scanning via Rust binary
     sessions_rust = scanner.scan_sessions()
     assert isinstance(sessions_rust, list)
+    for s in sessions_rust:
+        assert isinstance(s.pid, int)
+        assert s.name
+        assert s.state
 
     # 2. Test fallback to pure Python scanner when binary is not found
     monkeypatch.setattr(scanner, "_find_scanner_binary", lambda: None)
     sessions_py = scanner.scan_sessions()
     assert isinstance(sessions_py, list)
+
+    # 3. Test injector binary detection
+    injector = TerminalInjector()
+    inj_bin = injector._find_injector_binary()
+    assert inj_bin is not None
+    assert os.path.exists(inj_bin)
 
 
 

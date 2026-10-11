@@ -82,6 +82,7 @@ class TerminalInjector:
             shutil.which("coterminal-inject"),
             "/usr/local/bin/coterminal-inject",
             str(Path(__file__).resolve().parent.parent.parent / "bin" / "coterminal-inject"),
+            str(Path(__file__).resolve().parent.parent.parent / "crates" / "coterminal-rs" / "target" / "release" / "coterminal-inject"),
         ]
         for candidate in candidates:
             if candidate and os.path.isfile(candidate) and os.access(candidate, os.X_OK):

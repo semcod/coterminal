@@ -260,6 +260,10 @@ class TerminalScanner:
                         )
                         if self.resolve_windows:
                             self._enrich_window_info(sess)
+                        elif sess.is_waiting and "codex" in sess.name.lower():
+                            if check_codex_recent_activity(sess.pid):
+                                sess.is_waiting = False
+                                sess.busy_reason = "codex_streaming"
                         sessions.append(sess)
                     sessions.sort(key=lambda s: s.pid)
                     return sessions
