@@ -450,3 +450,77 @@ def test_cli_key_and_select_commands(tmp_path, monkeypatch):
     assert any(e.event == "KeyInjected" for e in events)
     assert any(e.event == "SelectInjected" for e in events)
 
+
+def test_interactive_selectlist_navigation_e2e():
+    import pty
+    import subprocess
+    import select
+    import time
+
+    injector = TerminalInjector()
+    bin_path = injector._find_injector_binary()
+    if not bin_path or not os.path.exists(bin_path):
+        pytest.skip("coterminal-inject binary not found")
+
+    master, slave = pty.openpty()
+    slave_name = os.ttyname(slave)
+
+    code = r"""
+import sys, tty, termios
+
+options = ["Option 1", "Option 2", "Option 3", "Option 4"]
+current = 0
+
+fd = sys.stdin.fileno()
+old = termios.tcgetattr(fd)
+tty.setraw(fd)
+
+try:
+    while True:
+        ch = sys.stdin.read(1)
+        if ch == '\r':
+            print(f"SELECTED: {options[current]}", flush=True)
+            break
+        elif ch == '\x1b':
+            seq = sys.stdin.read(2)
+            if seq == '[A':
+                current = (current - 1) % len(options)
+            elif seq == '[B':
+                current = (current + 1) % len(options)
+finally:
+    termios.tcsetattr(fd, termios.TCSADRAIN, old)
+"""
+
+    proc = subprocess.Popen(
+        ["python3", "-c", code],
+        stdin=slave,
+        stdout=slave,
+        stderr=subprocess.PIPE,
+        close_fds=True,
+    )
+    time.sleep(0.3)
+
+    ok = injector.inject_selectlist(
+        session_pid=proc.pid,
+        moves=["down", "down"],
+        confirm=True,
+        pts_dev=slave_name,
+    )
+    assert ok is True
+
+    out = b""
+    start = time.time()
+    while time.time() - start < 2.0:
+        r, _, _ = select.select([master], [], [], 0.1)
+        if r:
+            out += os.read(master, 1024)
+            if b"SELECTED:" in out:
+                break
+
+    proc.terminate()
+    os.close(master)
+    os.close(slave)
+
+    assert b"SELECTED: Option 3" in out
+
+
