@@ -600,4 +600,21 @@ def test_cli_send_no_enter(tmp_path, monkeypatch):
     assert any(e.payload.get("no_enter") is True for e in events)
 
 
+def test_rust_scanner_and_fallback(monkeypatch):
+    scanner = TerminalScanner(resolve_windows=False)
+    bin_path = scanner._find_scanner_binary()
+    assert bin_path is not None
+    assert os.path.exists(bin_path)
+
+    # 1. Test scanning via Rust binary
+    sessions_rust = scanner.scan_sessions()
+    assert isinstance(sessions_rust, list)
+
+    # 2. Test fallback to pure Python scanner when binary is not found
+    monkeypatch.setattr(scanner, "_find_scanner_binary", lambda: None)
+    sessions_py = scanner.scan_sessions()
+    assert isinstance(sessions_py, list)
+
+
+
 
