@@ -3,9 +3,9 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "terminal-reply-agent"
+name = "coterminal"
 version = "0.1.0"
-description = "Cyclic watcher & auto-responder for waiting terminal agent sessions (codex, agy, claude)"
+description = "Event-sourced terminal agent watcher and auto-responder (CQRS + ES)"
 readme = "README.md"
 requires-python = ">=3.11"
 authors = [
@@ -16,7 +16,8 @@ dependencies = [
 ]
 
 [project.scripts]
-terminal-reply-agent = "terminal_reply_agent.cli:main"
+coterminal = "coterminal.cli:main"
+terminal-reply-agent = "coterminal.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]

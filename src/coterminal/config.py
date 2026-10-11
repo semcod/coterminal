@@ -29,6 +29,7 @@ class AgentConfig:
     blacklist_patterns: List[str] = field(default_factory=list)
     dry_run: bool = False
     use_subllm: bool = False
+    events_file: Optional[str] = None
 
     @classmethod
     def load(cls, config_path: Optional[str] = None) -> AgentConfig:
@@ -38,7 +39,9 @@ class AgentConfig:
         
         # User home config
         xdg_config = os.environ.get("XDG_CONFIG_HOME", str(Path.home() / ".config"))
+        search_paths.append(Path(xdg_config) / "coterminal" / "config.yaml")
         search_paths.append(Path(xdg_config) / "terminal-reply-agent" / "config.yaml")
+        search_paths.append(Path.cwd() / "coterminal.yaml")
         search_paths.append(Path.cwd() / "terminal-reply-agent.yaml")
 
         for p in search_paths:
@@ -72,6 +75,7 @@ class AgentConfig:
             blacklist_patterns=data.get("blacklist_patterns", []),
             dry_run=bool(data.get("dry_run", False)),
             use_subllm=bool(data.get("use_subllm", False)),
+            events_file=data.get("events_file"),
         )
 
     def resolve_reply(self, agent_name: str, cwd: Optional[str]) -> str:

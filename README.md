@@ -1,33 +1,47 @@
-# terminal-reply-agent
+# coterminal
 
-Demon i narzędzie CLI do automatyzacji pracy z sesjami LLM IDE (`codex`, `agy`, `claude` itp.) w terminalach systemu Ubuntu (GNOME Terminal, xterm, TTY/pts).
+Demon i narzędzie CLI do automatyzacji pracy z sesjami LLM IDE (`codex`, `agy`, `claude` itp.) w terminalach systemu Ubuntu (GNOME Terminal, PyCharm, xterm, TTY/pts) oparte o architekturę **CQRS + Event Sourcing (ES)**.
 
-Pakiet cyklicznie (domyślnie co 3 minuty / 180 s) skanuje aktywne sesje, wykrywa procesy oczekujące na odpowiedź/treść (oczekiwanie na `stdin` / `futex_do_wait` / `wait_woken` / `n_tty_read`) i automatycznie wpisuje odpowiedź/polecenie wznowienia (`kontynuuj`, `continue` lub reguły dopasowane do projektu).
+Pakiet cyklicznie (domyślnie co 3 minuty / 180 s) skanuje aktywne sesje, wykrywa procesy oczekujące na odpowiedź/treść (`futex_do_wait`, `wait_woken`, `n_tty_read`) i automatycznie wpisuje odpowiedź/polecenie wznowienia (`kontynuuj`, `continue` lub dynamiczne odpowiedzi z SubLLM Gemini). Wszystkie zdarzenia zapisywane są w append-only dzienniku zdarzeń ES, skąd stan systemu może być w dowolnym momencie odtworzony (projekcja read-model).
+
+---
+
+## Architektura CQRS + Event Sourcing (ES)
+
+Każde zdarzenie w systemie rejestrowane jest w pliku zdarzeń (domyślnie `~/.local/state/coterminal/events.yaml` lub ścieżka z `events_file`):
+
+```text
+uri: proc://542885/pts/24 event: InputInjected ts: 2026-10-11T15:08:12Z agent: codex app: gnome-terminal disp: :1 {"input": "continue", "cwd": "/home/tom/github/semcod/uncrash", "status": "success", "dry_run": false}
+```
+
+Format jednej linijki:
+- Identyfikator zasobu (`uri: proc://<pid>/pts/<pts_num>` lub `proc://<pid>/<app>`)
+- Typ zdarzenia (`event: InputInjected`, `SessionDiscovered`, `CooldownSkipped`, `BlacklistSkipped`)
+- Timestamp ISO 8601 (`ts: ...`)
+- Dodatkowe parametry w formacie klucz-wartość (`agent: ...`, `app: ...`, `disp: ...`)
+- Payload JSON w klamrach `{ "input": "...", "status": "...", ... }`
+
+Na bazie tych logów odtwarzany jest model projekcji stanu (`coterminal replay`, `coterminal stats`), pokazujący pełną historię interakcji z każdą sesją.
+
+---
 
 ## Kluczowe możliwości
 
-- **Wykrywanie procesów i tabów terminali**: skanuje deskryptory `/proc`, wykrywając aktywne procesy agentów (`agy`, `codex`, `claude`), powiązane urządzenia PTY (`/dev/pts/*`), katalogi robocze (`cwd`) oraz okna GUI (X11 / Wayland).
-- **Reguły i konfiguracja YAML**:
-  - Domyślne odpowiedzi per agent (`agy` -> `kontynuuj`, `codex` -> `continue`, `claude` -> `continue`).
-  - Reguły per projekt na podstawie wzorców katalogów (`project_rules`).
-  - Czarna lista katalogów (`blacklist_patterns`), które nie powinny otrzymywać automatycznych odpowiedzi.
-  - Ochrona przed spamowaniem (`cooldown_seconds`, domyślnie 300 s).
-- **Wstrzykiwanie wejścia**:
-  - Obsługa aktywacji okna i wpisywania tekstu przez `xdotool`.
-  - Fallback dla Wayland przez `wtype` oraz `ydotool`.
-- **Wygodny interfejs CLI**:
-  - `terminal-reply-agent list`: przejrzysta tabela wszystkich wykrytych sesji agentów, stanów i powiązanych okien.
-  - `terminal-reply-agent run`: ciągła pętla sprawdzająca (daemon).
-  - `terminal-reply-agent once`: pojedynczy cykl (przydatny w cron lub skryptach).
-  - `terminal-reply-agent send --pid <PID> --text "<tekst>"`: ręczne wysłanie tekstu do konkretnej sesji.
-  - `terminal-reply-agent service`: generowanie unitu `systemd --user`.
+- **Wykrywanie procesów i tabów terminali**: skanuje `/proc`, wykrywając aktywne procesy agentów (`agy`, `codex`, `claude`), powiązane urządzenia PTY (`/dev/pts/*`), aplikacje terminalowe (`gnome-terminal`, `pycharm`, `xterm`) oraz właściwy display (`DISPLAY=:1`, `:150`, `:250`).
+- **Inteligentne generowanie odpowiedzi (SubLLM)**: flaga `--subllm` generuje kontekstowe odpowiedzi w języku polskim za pośrednictwem Gemini / subactor.
+- **Odporność na Wayland i Mutter**: automatyczna detekcja socketu `ydotoold` (`/tmp/.ydotool_socket`) oraz obsługa okien multi-display przez `xdotool`.
+- **Dziennik zdarzeń i odtwarzanie ES**:
+  - `coterminal events` / `coterminal log`: przeglądanie zarejestrowanych zdarzeń.
+  - `coterminal replay`: odtwarzanie stanu z logów zdarzeń (read-model).
+  - `coterminal stats`: statystyki zdarzeń ES.
+  - `coterminal emit`: ręczne emitowanie zdarzeń.
 
 ---
 
 ## Instalacja
 
 ```bash
-cd ~/github/semcod/terminal-reply-agent
+cd ~/github/semcod/coterminal
 pip install -e .
 ```
 
@@ -37,43 +51,49 @@ pip install -e .
 
 ### 1. Podgląd wykrytych sesji terminali
 ```bash
-terminal-reply-agent list
-```
-Przykładowy wynik:
-```
-PID      AGENT    TTY          STATE  WCHAN            WAITING  CWD                            WINDOW
--------------------------------------------------------------------------------------------------------------------------
-381588   codex    /dev/pts/4   S      futex_do_wait    YES      ~/github/semcod/uncrash        -
-553147   agy      /dev/pts/20  S      futex_do_wait    YES      ~/github/paxlet-com            -
-559726   agy      /dev/pts/27  S      futex_do_wait    YES      ~/github/semcod/fixos          -
-567983   agy      /dev/pts/29  S      futex_do_wait    YES      ~/github/semcod/search         -
+coterminal list
 ```
 
-### 2. Testowe uruchomienie pojedynczego cyklu (dry-run)
+### 2. Testowe uruchomienie pojedynczego cyklu (dry-run z SubLLM)
 ```bash
-terminal-reply-agent once --dry-run
+coterminal once --dry-run --subllm
 ```
 
 ### 3. Uruchomienie ciągłego demona (co 3 minuty z cooldownem)
 ```bash
-terminal-reply-agent run --interval 180 --cooldown 300
+coterminal run --interval 180 --cooldown 300 --subllm
 ```
 
 ### 4. Ręczne wysłanie polecenia do konkretnej sesji
 ```bash
-terminal-reply-agent send --pid 567983 --text "uruchom testy i sprawdz wynik"
+coterminal send --pid 542885 --text "echo test"
+```
+
+### 5. Przeglądanie dziennika zdarzeń (Event Sourcing)
+```bash
+coterminal events --tail 20
+```
+
+### 6. Odtworzenie stanu z logu ES (Replay Projection)
+```bash
+coterminal replay
+coterminal replay --uri proc://542885/pts/24
+```
+
+### 7. Statystyki zdarzeń
+```bash
+coterminal stats
 ```
 
 ---
 
-## Konfiguracja (`~/.config/terminal-reply-agent/config.yaml`)
-
-Możesz stworzyć plik konfiguracyjny z własnymi regułami:
+## Konfiguracja (`~/.config/coterminal/config.yaml`)
 
 ```yaml
 interval_seconds: 180
 cooldown_seconds: 300
 default_reply: "kontynuuj"
+events_file: "~/.local/state/coterminal/events.yaml"
 
 agent_replies:
   agy: "kontynuuj"
@@ -93,11 +113,11 @@ blacklist_patterns:
 
 ---
 
-## Uruchomienie w tle jako usługa Systemd (User)
+## Usługa Systemd (User)
 
 Wygeneruj konfigurację:
 ```bash
-terminal-reply-agent service > ~/.config/systemd/user/terminal-reply-agent.service
+coterminal service > ~/.config/systemd/user/coterminal.service
 systemctl --user daemon-reload
-systemctl --user enable --now terminal-reply-agent
+systemctl --user enable --now coterminal.service
 ```

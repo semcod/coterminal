@@ -1,12 +1,13 @@
-"""Cyclic orchestrator loop running periodically (default: every 180s = 3 minutes)."""
+"""Cyclic orchestrator loop running periodically (default: every 180s = 3 minutes) with CQRS+ES event logging."""
 
 from __future__ import annotations
 
 import time
 from typing import Optional, List, Dict
-from terminal_reply_agent.scanner import TerminalScanner, TerminalSession
-from terminal_reply_agent.injector import TerminalInjector
-from terminal_reply_agent.config import AgentConfig
+from coterminal.scanner import TerminalScanner, TerminalSession
+from coterminal.injector import TerminalInjector
+from coterminal.config import AgentConfig
+from coterminal.events import Event, EventStore, make_proc_uri
 
 
 class ReplyAgentLoop:
@@ -16,6 +17,7 @@ class ReplyAgentLoop:
         interval_seconds: Optional[int] = None,
         default_reply: Optional[str] = None,
         dry_run: Optional[bool] = None,
+        event_store: Optional[EventStore] = None,
     ):
         self.config = config or AgentConfig.load()
         if interval_seconds is not None:
@@ -27,6 +29,7 @@ class ReplyAgentLoop:
 
         self.scanner = TerminalScanner()
         self.injector = TerminalInjector()
+        self.event_store = event_store or EventStore(self.config.events_file)
         # Track last injection time per PID to enforce cooldown
         self._last_injected: Dict[int, float] = {}
 
@@ -38,10 +41,40 @@ class ReplyAgentLoop:
         timestamp_str = time.strftime('%Y-%m-%d %H:%M:%S')
         print(f"[{timestamp_str}] Scanned {len(sessions)} terminal agent sessions, {len(waiting_sessions)} waiting for input.")
 
+        # Emit SessionDiscovered events for each session
+        for s in sessions:
+            uri = make_proc_uri(s.pid, s.pts_dev, s.terminal_app)
+            self.event_store.append(
+                Event(
+                    uri=uri,
+                    event="SessionDiscovered",
+                    params={
+                        "agent": s.name,
+                        "app": s.terminal_app or "unknown",
+                        "disp": s.display or ":1",
+                    },
+                    payload={
+                        "is_waiting": s.is_waiting,
+                        "cwd": s.cwd,
+                        "state": s.state,
+                        "wchan": s.wchan,
+                    },
+                )
+            )
+
         eligible_sessions = []
         for s in waiting_sessions:
+            uri = make_proc_uri(s.pid, s.pts_dev, s.terminal_app)
             if self.config.is_blacklisted(s.cwd):
                 print(f"  [SKIPPED] PID {s.pid} ({s.name}) in {s.short_cwd}: matches blacklist pattern.")
+                self.event_store.append(
+                    Event(
+                        uri=uri,
+                        event="BlacklistSkipped",
+                        params={"agent": s.name, "app": s.terminal_app or "unknown"},
+                        payload={"cwd": s.cwd},
+                    )
+                )
                 continue
 
             last_time = self._last_injected.get(s.pid, 0.0)
@@ -49,13 +82,22 @@ class ReplyAgentLoop:
             if elapsed < self.config.cooldown_seconds:
                 remaining = int(self.config.cooldown_seconds - elapsed)
                 print(f"  [COOLDOWN] PID {s.pid} ({s.name}) waiting, cooldown remaining: {remaining}s")
+                self.event_store.append(
+                    Event(
+                        uri=uri,
+                        event="CooldownSkipped",
+                        params={"agent": s.name, "app": s.terminal_app or "unknown"},
+                        payload={"remaining_seconds": remaining, "cwd": s.cwd},
+                    )
+                )
                 continue
 
             eligible_sessions.append(s)
 
         for s in eligible_sessions:
+            uri = make_proc_uri(s.pid, s.pts_dev, s.terminal_app)
             if self.config.use_subllm:
-                from terminal_reply_agent.llm_responder import generate_llm_reply
+                from coterminal.llm_responder import generate_llm_reply
                 llm_reply = generate_llm_reply(s.name, s.cwd, user_hint=self.config.default_reply)
                 reply_text = llm_reply or self.config.resolve_reply(s.name, s.cwd)
             else:
@@ -85,13 +127,34 @@ class ReplyAgentLoop:
             if success:
                 self._last_injected[s.pid] = now
 
+            # Append CQRS / Event Sourcing event log entry
+            self.event_store.append(
+                Event(
+                    uri=uri,
+                    event="InputInjected",
+                    params={
+                        "agent": s.name,
+                        "app": s.terminal_app or "unknown",
+                        "disp": s.display or ":1",
+                    },
+                    payload={
+                        "input": reply_text,
+                        "cwd": s.cwd,
+                        "status": "success" if success else "failed",
+                        "dry_run": self.config.dry_run,
+                        "subllm": self.config.use_subllm,
+                    },
+                )
+            )
+
         return eligible_sessions
 
     def run_loop(self, max_cycles: Optional[int] = None):
         print(
-            f"Starting terminal reply watcher loop (interval: {self.config.interval_seconds}s, "
+            f"Starting coterminal watcher loop (interval: {self.config.interval_seconds}s, "
             f"cooldown: {self.config.cooldown_seconds}s, dry_run: {self.config.dry_run})..."
         )
+        print(f"Event store: {self.event_store.events_path}")
         cycles = 0
         try:
             while max_cycles is None or cycles < max_cycles:

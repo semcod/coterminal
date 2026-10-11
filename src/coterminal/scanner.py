@@ -7,7 +7,7 @@ import os
 from dataclasses import dataclass
 from typing import Optional, List
 
-from terminal_reply_agent.windows import (
+from coterminal.windows import (
     find_window_for_pid,
     detect_terminal_app,
     get_ancestors,

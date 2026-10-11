@@ -8,7 +8,7 @@ import subprocess
 import time
 from typing import Optional
 
-from terminal_reply_agent.windows import (
+from coterminal.windows import (
     activate_window,
     activate_terminal_app,
     detect_terminal_app,

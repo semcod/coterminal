@@ -1,11 +1,12 @@
 import os
 import tempfile
 import pytest
-from terminal_reply_agent.config import AgentConfig, ProjectRule
-from terminal_reply_agent.scanner import TerminalScanner, TerminalSession
-from terminal_reply_agent.injector import TerminalInjector
-from terminal_reply_agent.orchestrator import ReplyAgentLoop
-from terminal_reply_agent.windows import get_parent_pid
+from coterminal.config import AgentConfig, ProjectRule
+from coterminal.scanner import TerminalScanner, TerminalSession
+from coterminal.injector import TerminalInjector
+from coterminal.orchestrator import ReplyAgentLoop
+from coterminal.windows import get_parent_pid
+from coterminal.events import Event, EventStore, make_proc_uri
 
 
 def test_config_defaults():
@@ -43,6 +44,7 @@ project_rules:
     reply: "custom foo"
 blacklist_patterns:
   - "*ignore_me*"
+events_file: "/tmp/custom_events.yaml"
 """)
         temp_path = f.name
 
@@ -54,6 +56,7 @@ blacklist_patterns:
         assert cfg.agent_replies["agy"] == "dalej"
         assert cfg.resolve_reply("agy", "/path/foo/bar") == "custom foo"
         assert cfg.is_blacklisted("/path/ignore_me/dir") is True
+        assert cfg.events_file == "/tmp/custom_events.yaml"
     finally:
         os.unlink(temp_path)
 
@@ -74,8 +77,9 @@ def test_injector_dry_run():
     assert ok is True
 
 
-def test_orchestrator_loop_with_cooldown(monkeypatch):
-    cfg = AgentConfig(dry_run=True, cooldown_seconds=999999)
+def test_orchestrator_loop_with_cooldown(monkeypatch, tmp_path):
+    events_file = str(tmp_path / "events.yaml")
+    cfg = AgentConfig(dry_run=True, cooldown_seconds=999999, events_file=events_file)
     loop = ReplyAgentLoop(config=cfg)
     mock_sessions = [
         TerminalSession(
@@ -92,13 +96,20 @@ def test_orchestrator_loop_with_cooldown(monkeypatch):
     ]
     monkeypatch.setattr(loop.scanner, "scan_sessions", lambda: list(mock_sessions))
 
-    # First run will process waiting sessions
+    # First run will process waiting sessions and write events
     res1 = loop.run_once()
     assert len(res1) == 1
+
+    # Check event store recorded InputInjected event
+    events = loop.event_store.read_all()
+    assert any(e.event == "InputInjected" for e in events)
 
     # Immediate second run will skip them due to cooldown
     res2 = loop.run_once()
     assert len(res2) == 0
+
+    events2 = loop.event_store.read_all()
+    assert any(e.event == "CooldownSkipped" for e in events2)
 
 
 def test_windows_parent_pid():
@@ -110,11 +121,9 @@ def test_windows_parent_pid():
 
 def test_injector_ydotool_socket_and_wtype_fallback(monkeypatch):
     injector = TerminalInjector()
-    # Check socket detection logic
     sock = injector._detect_ydotool_socket()
     assert sock is None or isinstance(sock, str)
 
-    # Test wtype failure sets _wtype_supported to False and falls through
     injector._wtype_supported = True
     monkeypatch.setattr(
         "subprocess.run",
@@ -127,8 +136,63 @@ def test_injector_ydotool_socket_and_wtype_fallback(monkeypatch):
 
 def test_scanner_filters_daemons_without_tty():
     scanner = TerminalScanner(resolve_windows=False)
-    # A dummy stat path without TTY should be skipped or not waiting
     assert "xterm" in scanner.TERMINAL_EMULATORS
     assert "gnome-terminal" in scanner.TERMINAL_EMULATORS
     assert "bash" in scanner.TERMINAL_EMULATORS
 
+
+def test_events_cqrs_es_serialization_and_replay(tmp_path):
+    events_file = tmp_path / "test_events.yaml"
+    store = EventStore(events_file)
+
+    ev1 = Event(
+        uri="proc://542885/pts/24",
+        event="InputInjected",
+        ts="2026-10-11T12:00:00Z",
+        params={"agent": "codex", "app": "gnome-terminal", "disp": ":1"},
+        payload={"input": "echo test", "status": "success"},
+    )
+    line1 = ev1.to_line()
+    assert "uri: proc://542885/pts/24" in line1
+    assert "event: InputInjected" in line1
+    assert '{"input": "echo test", "status": "success"}' in line1
+
+    # Test deserialization
+    parsed1 = Event.from_line(line1)
+    assert parsed1 is not None
+    assert parsed1.uri == "proc://542885/pts/24"
+    assert parsed1.event == "InputInjected"
+    assert parsed1.params["agent"] == "codex"
+    assert parsed1.payload["input"] == "echo test"
+
+    # Append to store and replay
+    store.append(ev1)
+
+    ev2 = Event(
+        uri="proc://542885/pts/24",
+        event="InputInjected",
+        ts="2026-10-11T12:05:00Z",
+        params={"agent": "codex"},
+        payload={"input": "continue", "status": "success"},
+    )
+    store.append(ev2)
+
+    all_events = store.read_all()
+    assert len(all_events) == 2
+
+    # Replay projection
+    projection = store.replay()
+    assert projection.total_events == 2
+    assert "proc://542885/pts/24" in projection.sessions
+    sess = projection.sessions["proc://542885/pts/24"]
+    assert sess.injection_count == 2
+    assert sess.last_input == "continue"
+    assert sess.last_injected == "2026-10-11T12:05:00Z"
+    assert sess.pid == 542885
+    assert sess.pts_dev == "/dev/pts/24"
+
+
+def test_make_proc_uri():
+    assert make_proc_uri(1234, "/dev/pts/5") == "proc://1234/pts/5"
+    assert make_proc_uri(5678, app="gnome-terminal") == "proc://5678/gnome-terminal"
+    assert make_proc_uri(9999) == "proc://9999/terminal"
