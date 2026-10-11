@@ -3,10 +3,14 @@
 from __future__ import annotations
 
 import glob
+import json
 import os
+import shutil
 import sqlite3
+import subprocess
 import time
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Dict, List, Optional, Set, Tuple
 
 from coterminal.windows import (
@@ -190,7 +194,80 @@ class TerminalScanner:
                 pass
         return False
 
+    @staticmethod
+    def _find_scanner_binary() -> Optional[str]:
+        candidates = [
+            shutil.which("coterminal-scan"),
+            "/usr/local/bin/coterminal-scan",
+            str(Path(__file__).resolve().parent.parent.parent / "bin" / "coterminal-scan"),
+            str(Path(__file__).resolve().parent.parent.parent / "crates" / "coterminal-rs" / "target" / "release" / "coterminal-scan"),
+        ]
+        for candidate in candidates:
+            if candidate and os.path.isfile(candidate) and os.access(candidate, os.X_OK):
+                return candidate
+        return None
+
+    def _enrich_window_info(self, sess: TerminalSession) -> None:
+        if not sess.terminal_app or sess.terminal_app == "unknown":
+            ancestors = get_ancestors(sess.pid)
+            sess.terminal_app = detect_terminal_app(sess.pid, ancestors=ancestors)
+
+        if sess.terminal_app != "gnome-terminal":
+            sess.window_id, sess.window_title, sess.display = find_window_for_pid(sess.pid)
+
+        if sess.tab_index is None and (sess.terminal_app == "gnome-terminal" or not sess.terminal_app):
+            from coterminal.tabs import get_gnome_terminal_tab_for_session
+            sess.tab_index = get_gnome_terminal_tab_for_session(sess.pid, pts_dev=sess.pts_dev)
+
+        if sess.is_waiting and sess.window_title:
+            wt_lower = sess.window_title.lower()
+            if any(sp in sess.window_title for sp in BRAILLE_SPINNERS):
+                sess.is_waiting = False
+                sess.busy_reason = "spinner_in_title"
+            elif any(bw in wt_lower for bw in BUSY_TITLE_WORDS):
+                sess.is_waiting = False
+                sess.busy_reason = "busy_in_title"
+
+        if sess.is_waiting and "codex" in sess.name.lower():
+            if check_codex_recent_activity(sess.pid):
+                sess.is_waiting = False
+                sess.busy_reason = "codex_streaming"
+
     def scan_sessions(self) -> List[TerminalSession]:
+        bin_path = self._find_scanner_binary()
+        if bin_path:
+            try:
+                res = subprocess.run([bin_path], capture_output=True, text=True, timeout=5.0)
+                if res.returncode == 0 and res.stdout.strip():
+                    raw_sessions = json.loads(res.stdout)
+                    sessions = []
+                    for item in raw_sessions:
+                        sess = TerminalSession(
+                            pid=item["pid"],
+                            name=item["name"],
+                            cmdline=item["cmdline"],
+                            pts_dev=item.get("pts_dev"),
+                            state=item["state"],
+                            wchan=item["wchan"],
+                            is_waiting=item["is_waiting"],
+                            busy_reason=item.get("busy_reason"),
+                            cwd=item.get("cwd"),
+                            window_id=item.get("window_id"),
+                            window_title=item.get("window_title"),
+                            display=item.get("display"),
+                            terminal_app=item.get("terminal_app"),
+                            tab_index=item.get("tab_index"),
+                        )
+                        if self.resolve_windows:
+                            self._enrich_window_info(sess)
+                        sessions.append(sess)
+                    sessions.sort(key=lambda s: s.pid)
+                    return sessions
+            except Exception:
+                pass
+        return self._scan_sessions_python()
+
+    def _scan_sessions_python(self) -> List[TerminalSession]:
         sessions: List[TerminalSession] = []
         ppid_map, info_map = self._build_process_tree()
 

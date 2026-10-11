@@ -11,3 +11,5 @@ build/
 *.log
 bin/
 .coverage
+target/
+**/target/
