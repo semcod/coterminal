@@ -7,7 +7,11 @@ import os
 from dataclasses import dataclass
 from typing import Optional, List
 
-from terminal_reply_agent.windows import find_window_for_pid
+from terminal_reply_agent.windows import (
+    find_window_for_pid,
+    detect_terminal_app,
+    get_ancestors,
+)
 
 
 @dataclass
@@ -22,6 +26,8 @@ class TerminalSession:
     cwd: Optional[str] = None
     window_id: Optional[str] = None
     window_title: Optional[str] = None
+    display: Optional[str] = None
+    terminal_app: Optional[str] = None
 
     @property
     def short_cwd(self) -> str:
@@ -37,6 +43,19 @@ class TerminalScanner:
     """Scans Ubuntu/Linux processes and terminal sessions."""
 
     TARGET_AGENTS = ("codex", "agy", "claude")
+    TERMINAL_EMULATORS = {
+        "xterm",
+        "gnome-terminal",
+        "gnome-terminal-server",
+        "ptyxis",
+        "alacritty",
+        "kitty",
+        "konsole",
+        "xfce4-terminal",
+        "bash",
+        "zsh",
+        "sh",
+    }
 
     def __init__(self, target_agents: Optional[tuple[str, ...]] = None, resolve_windows: bool = True):
         self.target_agents = target_agents or self.TARGET_AGENTS
@@ -66,6 +85,10 @@ class TerminalScanner:
                 return None
 
             comm = content[comm_start + 1:comm_end]
+            # Ignore terminal emulators and shells themselves
+            if comm.lower() in self.TERMINAL_EMULATORS:
+                return None
+
             rest = content[comm_end + 2:].split()
             state = rest[0]
             tty_nr = int(rest[4])
@@ -97,6 +120,12 @@ class TerminalScanner:
             ):
                 return None
 
+            # Interactive terminal requirement:
+            # An interactive agent session waiting for human reply must have a TTY/PTS.
+            # Headless daemons running without a terminal must be ignored.
+            if not pts_dev:
+                return None
+
             wchan_path = f"/proc/{pid}/wchan"
             wchan = ""
             if os.path.exists(wchan_path):
@@ -118,9 +147,12 @@ class TerminalScanner:
                 wchan in ("futex_do_wait", "wait_woken", "n_tty_read", "read_chan", "ep_poll")
             )
 
-            window_id, window_title = None, None
+            window_id, window_title, display = None, None, None
+            terminal_app = None
             if self.resolve_windows:
-                window_id, window_title = find_window_for_pid(pid)
+                ancestors = get_ancestors(pid)
+                terminal_app = detect_terminal_app(pid, ancestors=ancestors)
+                window_id, window_title, display = find_window_for_pid(pid)
 
             return TerminalSession(
                 pid=pid,
@@ -133,6 +165,8 @@ class TerminalScanner:
                 cwd=cwd,
                 window_id=window_id,
                 window_title=window_title,
+                display=display,
+                terminal_app=terminal_app,
             )
         except Exception:
             return None

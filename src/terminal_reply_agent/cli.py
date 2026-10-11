@@ -3,7 +3,15 @@
 from __future__ import annotations
 
 import argparse
+import os
 import sys
+from pathlib import Path
+
+# Ensure src/ is on sys.path when executed directly
+_src_dir = Path(__file__).resolve().parent.parent
+if _src_dir.name == "src" and str(_src_dir) not in sys.path:
+    sys.path.insert(0, str(_src_dir))
+
 from terminal_reply_agent.config import AgentConfig
 from terminal_reply_agent.scanner import TerminalScanner
 from terminal_reply_agent.injector import TerminalInjector
@@ -15,13 +23,14 @@ def print_sessions_table(sessions):
         print("No terminal agent sessions found.")
         return
 
-    header = f"{'PID':<8} {'AGENT':<8} {'TTY':<12} {'STATE':<6} {'WCHAN':<16} {'WAITING':<8} {'CWD':<30} {'WINDOW'}"
+    header = f"{'PID':<8} {'AGENT':<8} {'TTY':<12} {'APP':<16} {'STATE':<6} {'WCHAN':<16} {'WAITING':<8} {'CWD':<28} {'WINDOW'}"
     print(header)
-    print("-" * len(header) + "-" * 20)
+    print("-" * (len(header) + 20))
     for s in sessions:
         waiting_badge = "YES" if s.is_waiting else "NO"
+        app = s.terminal_app or "-"
         win = f"[{s.window_id}] {s.window_title}" if s.window_id else "-"
-        print(f"{s.pid:<8} {s.name:<8} {str(s.pts_dev):<12} {s.state:<6} {s.wchan:<16} {waiting_badge:<8} {s.short_cwd:<30} {win[:35]}")
+        print(f"{s.pid:<8} {s.name:<8} {str(s.pts_dev):<12} {app:<16} {s.state:<6} {s.wchan:<16} {waiting_badge:<8} {s.short_cwd:<28} {win[:35]}")
 
 
 def main() -> int:

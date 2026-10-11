@@ -61,13 +61,25 @@ class ReplyAgentLoop:
             else:
                 reply_text = self.config.resolve_reply(s.name, s.cwd)
 
-            win_info = f"win={s.window_id} ('{s.window_title}')" if s.window_id else "no window"
+            win_parts = []
+            if s.window_id:
+                win_parts.append(f"win={s.window_id}")
+                if s.window_title:
+                    win_parts.append(f"'{s.window_title}'")
+            if s.terminal_app and s.terminal_app != "unknown":
+                win_parts.append(f"app={s.terminal_app}")
+            if s.display:
+                win_parts.append(f"disp={s.display}")
+
+            win_info = ", ".join(win_parts) if win_parts else "no window"
             print(f" -> Injecting reply to PID={s.pid} ({s.name}) on {s.pts_dev} ({win_info}) in {s.short_cwd}: {reply_text!r}")
             success = self.injector.inject_reply(
                 session_pid=s.pid,
                 text=reply_text,
                 pts_dev=s.pts_dev,
                 window_id=s.window_id,
+                display=s.display,
+                app=s.terminal_app,
                 dry_run=self.config.dry_run,
             )
             if success:

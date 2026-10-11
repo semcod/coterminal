@@ -8,7 +8,12 @@ import subprocess
 import time
 from typing import Optional
 
-from terminal_reply_agent.windows import activate_window, find_window_for_pid
+from terminal_reply_agent.windows import (
+    activate_window,
+    activate_terminal_app,
+    detect_terminal_app,
+    find_window_for_pid,
+)
 
 
 class TerminalInjector:
@@ -16,6 +21,29 @@ class TerminalInjector:
 
     def __init__(self, backend: str = "auto"):
         self.backend = backend
+        self._ydotool_socket = self._detect_ydotool_socket()
+        self._wtype_supported = self._init_wtype_supported()
+
+    @staticmethod
+    def _detect_ydotool_socket() -> Optional[str]:
+        if os.environ.get("YDOTOOL_SOCKET"):
+            return os.environ["YDOTOOL_SOCKET"]
+        for candidate in [
+            "/tmp/.ydotool_socket",
+            os.path.expanduser("~/.ydotool_socket"),
+            os.path.join(os.environ.get("XDG_RUNTIME_DIR", ""), ".ydotool_socket"),
+        ]:
+            if candidate and os.path.exists(candidate):
+                return candidate
+        return None
+
+    def _init_wtype_supported(self) -> Optional[bool]:
+        # Under GNOME on Wayland (Mutter), zwp_virtual_keyboard_v1 is unsupported
+        session_type = os.environ.get("XDG_SESSION_TYPE", "").lower()
+        desktop = os.environ.get("XDG_CURRENT_DESKTOP", "").lower()
+        if session_type == "wayland" and "gnome" in desktop:
+            return False
+        return None
 
     def inject_reply(
         self,
@@ -23,61 +51,136 @@ class TerminalInjector:
         text: str,
         pts_dev: Optional[str] = None,
         window_id: Optional[str] = None,
+        display: Optional[str] = None,
+        app: Optional[str] = None,
         dry_run: bool = False,
     ) -> bool:
         if dry_run:
-            print(f"[DRY RUN] Would inject reply to PID {session_pid} (pts={pts_dev}, win={window_id}): {text!r}")
+            print(f"[DRY RUN] Would inject reply to PID {session_pid} (pts={pts_dev}, win={window_id}, app={app}): {text!r}")
             return True
 
-        # Resolve window if not supplied
+        # Resolve window & display if not supplied
         if not window_id:
-            window_id, _ = find_window_for_pid(session_pid)
+            resolved_wid, _, resolved_disp = find_window_for_pid(session_pid)
+            if resolved_wid:
+                window_id = resolved_wid
+            if resolved_disp and not display:
+                display = resolved_disp
+
+        # Resolve app if not supplied
+        if not app:
+            app = detect_terminal_app(session_pid)
 
         # Method 1: If window_id is known and xdotool available
         if window_id and shutil.which("xdotool"):
-            return self._inject_via_xdotool(window_id, text)
+            if self._inject_via_xdotool(window_id, text, display=display):
+                return True
 
-        # Method 2: Wayland fallback using wtype
-        if shutil.which("wtype"):
-            return self._inject_via_wtype(text)
+        # Method 2: If app is a known terminal application, raise it first
+        if app and app != "unknown":
+            activate_terminal_app(app, window_id=window_id, display=display)
+            time.sleep(0.12)
 
-        # Method 3: ydotool fallback
+        # Method 3: Wayland wtype fallback
+        if self._wtype_supported is not False and shutil.which("wtype"):
+            if self._inject_via_wtype(text):
+                return True
+
+        # Method 4: ydotool fallback
         if shutil.which("ydotool"):
-            return self._inject_via_ydotool(text)
+            if self._inject_via_ydotool(text):
+                return True
 
         return False
 
-    def _inject_via_xdotool(self, window_id: str, text: str) -> bool:
+    def _inject_via_xdotool(self, window_id: str, text: str, display: Optional[str] = None) -> bool:
         try:
             # Activate window first
-            activate_window(window_id)
+            activate_window(window_id, display=display)
             time.sleep(0.12)
+            sub_env = os.environ.copy()
+            if display:
+                sub_env["DISPLAY"] = display
             # Type text
-            subprocess.run(["xdotool", "type", "--delay", "12", "--", text], check=True, timeout=5.0)
+            subprocess.run(
+                ["xdotool", "type", "--delay", "12", "--", text],
+                check=True,
+                timeout=8.0,
+                env=sub_env,
+            )
             time.sleep(0.05)
             # Send Enter
-            subprocess.run(["xdotool", "key", "Return"], check=True, timeout=2.0)
+            subprocess.run(
+                ["xdotool", "key", "Return"],
+                check=True,
+                timeout=2.0,
+                env=sub_env,
+            )
             return True
         except Exception as e:
-            print(f"xdotool error on win {window_id}: {e}")
+            print(f"xdotool error on win {window_id} ({display}): {e}")
             return False
 
     def _inject_via_wtype(self, text: str) -> bool:
+        if self._wtype_supported is False or not shutil.which("wtype"):
+            return False
         try:
-            subprocess.run(["wtype", text], check=True, timeout=5.0)
+            res = subprocess.run(
+                ["wtype", "--", text],
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=5.0,
+            )
+            if res.returncode != 0:
+                if "does not support the virtual keyboard protocol" in res.stderr:
+                    self._wtype_supported = False
+                return False
+
+            self._wtype_supported = True
             time.sleep(0.05)
-            subprocess.run(["wtype", "-k", "Return"], check=True, timeout=2.0)
-            return True
+            res_key = subprocess.run(
+                ["wtype", "-k", "Return"],
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=2.0,
+            )
+            return res_key.returncode == 0
         except Exception as e:
-            print(f"wtype error: {e}")
+            self._wtype_supported = False
             return False
 
     def _inject_via_ydotool(self, text: str) -> bool:
+        if not shutil.which("ydotool"):
+            return False
         try:
-            subprocess.run(["ydotool", "type", text], check=True, timeout=5.0)
-            time.sleep(0.05)
-            subprocess.run(["ydotool", "key", "28:1", "28:0"], check=True, timeout=2.0)  # Enter key
-            return True
+            env = os.environ.copy()
+            if self._ydotool_socket:
+                env["YDOTOOL_SOCKET"] = self._ydotool_socket
+
+            res = subprocess.run(
+                ["ydotool", "type", "--key-delay", "10", "--", text],
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=10.0,
+                env=env,
+            )
+            if res.returncode != 0:
+                print(f"ydotool type error: {res.stderr.strip()}")
+                return False
+
+            time.sleep(0.08)
+            res_enter = subprocess.run(
+                ["ydotool", "key", "Return"],
+                capture_output=True,
+                text=True,
+                check=False,
+                timeout=3.0,
+                env=env,
+            )
+            return res_enter.returncode == 0
         except Exception as e:
             print(f"ydotool error: {e}")
             return False
