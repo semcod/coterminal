@@ -14,6 +14,7 @@ from coterminal.windows import (
     detect_terminal_app,
     find_window_for_pid,
 )
+from coterminal.tabs import switch_terminal_tab
 
 
 class TerminalInjector:
@@ -59,34 +60,32 @@ class TerminalInjector:
             print(f"[DRY RUN] Would inject reply to PID {session_pid} (pts={pts_dev}, win={window_id}, app={app}): {text!r}")
             return True
 
-        # Resolve window & display if not supplied
-        if not window_id:
-            resolved_wid, _, resolved_disp = find_window_for_pid(session_pid)
-            if resolved_wid:
-                window_id = resolved_wid
-            if resolved_disp and not display:
-                display = resolved_disp
-
         # Resolve app if not supplied
         if not app:
             app = detect_terminal_app(session_pid)
 
-        # Method 1: If window_id is known and xdotool available
+        # Step 1: Switch tab in tabbed terminal emulators (GNOME Terminal, tmux, etc.)
+        # Never opens new windows - directly activates existing tab
+        tab_idx = switch_terminal_tab(session_pid, pts_dev=pts_dev, app=app)
+        if tab_idx is not None:
+            time.sleep(0.12)
+
+        # Step 2: If window_id is known (X11) and xdotool is available
         if window_id and shutil.which("xdotool"):
             if self._inject_via_xdotool(window_id, text, display=display):
                 return True
 
-        # Method 2: If app is a known terminal application, raise it first
+        # Step 3: If app is a known terminal application, raise existing window
         if app and app != "unknown":
             activate_terminal_app(app, window_id=window_id, display=display)
             time.sleep(0.12)
 
-        # Method 3: Wayland wtype fallback
+        # Step 4: Wayland wtype fallback
         if self._wtype_supported is not False and shutil.which("wtype"):
             if self._inject_via_wtype(text):
                 return True
 
-        # Method 4: ydotool fallback
+        # Step 5: ydotool fallback
         if shutil.which("ydotool"):
             if self._inject_via_ydotool(text):
                 return True

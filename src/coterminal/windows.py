@@ -168,38 +168,27 @@ def activate_window(window_id: str, display: Optional[str] = None) -> bool:
 
 
 def activate_terminal_app(app: str, window_id: Optional[str] = None, display: Optional[str] = None) -> bool:
-    """Activate the terminal application or window."""
+    """Activate the terminal application or window without opening new windows."""
     if window_id:
         return activate_window(window_id, display=display)
 
     if app == "gnome-terminal":
-        # Under Wayland, launch/raise GNOME Terminal via gtk-launch or D-Bus
-        if shutil.which("gtk-launch"):
-            try:
-                subprocess.run(["gtk-launch", "org.gnome.Terminal.desktop"], capture_output=True, timeout=2.0)
-                return True
-            except Exception:
-                pass
+        # Raise existing GNOME Terminal via D-Bus org.freedesktop.Application.Activate
+        # NEVER invoke gtk-launch or spawn new terminal windows!
         if shutil.which("gdbus"):
             try:
-                subprocess.run(
-                    ["gdbus", "call", "--session", "--dest", "org.gnome.Terminal",
-                     "--object-path", "/org/gnome/Terminal",
-                     "--method", "org.freedesktop.Application.Activate", "{}"],
+                res = subprocess.run(
+                    [
+                        "gdbus", "call", "--session", "--dest", "org.gnome.Terminal",
+                        "--object-path", "/org/gnome/Terminal",
+                        "--method", "org.freedesktop.Application.Activate", "{}",
+                    ],
                     capture_output=True,
                     timeout=2.0,
+                    check=False,
                 )
-                return True
+                return res.returncode == 0
             except Exception:
                 pass
-
-    elif app == "pycharm":
-        if shutil.which("gtk-launch"):
-            for launcher in ["pycharm", "pycharm-professional"]:
-                try:
-                    subprocess.run(["gtk-launch", launcher], capture_output=True, timeout=2.0)
-                    return True
-                except Exception:
-                    pass
 
     return False

@@ -128,6 +128,7 @@ class SessionState:
     last_seen: str = ""
     last_injected: Optional[str] = None
     last_input: Optional[str] = None
+    tab_index: Optional[int] = None
     injection_count: int = 0
     history: List[Event] = field(default_factory=list)
 
@@ -183,6 +184,13 @@ class ReplayProjection:
             sess.cwd = event.params["cwd"]
         elif "cwd" in event.payload:
             sess.cwd = event.payload["cwd"]
+
+        tab_val = event.params.get("tab") or event.payload.get("tab_index")
+        if tab_val is not None:
+            try:
+                sess.tab_index = int(str(tab_val).lstrip("#"))
+            except Exception:
+                pass
 
         input_val = event.payload.get("input") or event.params.get("input")
         if event.event == "InputInjected" or input_val:

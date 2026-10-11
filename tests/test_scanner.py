@@ -240,3 +240,83 @@ def test_make_proc_uri():
     assert make_proc_uri(1234, "/dev/pts/5") == "proc://1234/pts/5"
     assert make_proc_uri(5678, app="gnome-terminal") == "proc://5678/gnome-terminal"
     assert make_proc_uri(9999) == "proc://9999/terminal"
+
+
+def test_tabs_discovery_and_mapping():
+    from coterminal.tabs import (
+        find_gnome_terminal_server_pid,
+        get_gnome_terminal_tabs,
+        get_gnome_terminal_tab_for_session,
+    )
+    server_pid = find_gnome_terminal_server_pid()
+    # If running in environment with gnome-terminal
+    if server_pid:
+        pts_map, pid_map = get_gnome_terminal_tabs()
+        assert isinstance(pts_map, dict)
+        assert isinstance(pid_map, dict)
+        # Any known child should resolve to an int tab index
+        for pts, idx in pts_map.items():
+            resolved = get_gnome_terminal_tab_for_session(999999, pts_dev=pts)
+            assert resolved == idx
+
+
+def test_tabs_switching_mocked(monkeypatch):
+    from coterminal.tabs import switch_gnome_terminal_tab, activate_gnome_terminal_app
+
+    called_commands = []
+
+    def mock_run(cmd, *args, **kwargs):
+        called_commands.append(cmd)
+        return type("CompletedProcess", (), {"returncode": 0, "stdout": "((true, signature 'i', [<0>]),)"})()
+
+    monkeypatch.setattr("subprocess.run", mock_run)
+    monkeypatch.setattr("shutil.which", lambda x: "/usr/bin/" + x)
+
+    ok = switch_gnome_terminal_tab(2, window_id="3")
+    assert ok is True
+    assert any("active-tab" in " ".join(c) for c in called_commands)
+
+    ok_act = activate_gnome_terminal_app()
+    assert ok_act is True
+    assert any("org.freedesktop.Application.Activate" in " ".join(c) for c in called_commands)
+    # Ensure gtk-launch is NEVER called
+    assert not any("gtk-launch" in " ".join(c) for c in called_commands)
+
+
+def test_activate_terminal_app_no_gtk_launch(monkeypatch):
+    from coterminal.windows import activate_terminal_app
+
+    called_commands = []
+
+    def mock_run(cmd, *args, **kwargs):
+        called_commands.append(cmd)
+        return type("CompletedProcess", (), {"returncode": 0, "stdout": ""})()
+
+    monkeypatch.setattr("subprocess.run", mock_run)
+    monkeypatch.setattr("shutil.which", lambda x: "/usr/bin/" + x)
+
+    res = activate_terminal_app("gnome-terminal")
+    assert res is True
+    # Ensure gtk-launch was not called
+    for c in called_commands:
+        assert "gtk-launch" not in c
+        assert "gnome-terminal" not in c[0]
+
+
+def test_events_tab_index_projection(tmp_path):
+    events_file = tmp_path / "tab_events.yaml"
+    store = EventStore(events_file)
+
+    ev = Event(
+        uri="proc://1234/pts/27",
+        event="InputInjected",
+        params={"agent": "agy", "app": "gnome-terminal", "tab": "2"},
+        payload={"input": "echo test", "tab_index": 2},
+    )
+    store.append(ev)
+
+    proj = store.replay()
+    sess = proj.sessions["proc://1234/pts/27"]
+    assert sess.tab_index == 2
+    assert sess.app == "gnome-terminal"
+    assert sess.last_input == "echo test"

@@ -104,6 +104,8 @@ class ReplyAgentLoop:
                 reply_text = self.config.resolve_reply(s.name, s.cwd)
 
             win_parts = []
+            if s.tab_index is not None:
+                win_parts.append(f"tab=#{s.tab_index}")
             if s.window_id:
                 win_parts.append(f"win={s.window_id}")
                 if s.window_title:
@@ -128,21 +130,26 @@ class ReplyAgentLoop:
                 self._last_injected[s.pid] = now
 
             # Append CQRS / Event Sourcing event log entry
+            event_params = {
+                "agent": s.name,
+                "app": s.terminal_app or "unknown",
+                "disp": s.display or ":1",
+            }
+            if s.tab_index is not None:
+                event_params["tab"] = str(s.tab_index)
+
             self.event_store.append(
                 Event(
                     uri=uri,
                     event="InputInjected",
-                    params={
-                        "agent": s.name,
-                        "app": s.terminal_app or "unknown",
-                        "disp": s.display or ":1",
-                    },
+                    params=event_params,
                     payload={
                         "input": reply_text,
                         "cwd": s.cwd,
                         "status": "success" if success else "failed",
                         "dry_run": self.config.dry_run,
                         "subllm": self.config.use_subllm,
+                        "tab_index": s.tab_index,
                     },
                 )
             )

@@ -28,6 +28,7 @@ class TerminalSession:
     window_title: Optional[str] = None
     display: Optional[str] = None
     terminal_app: Optional[str] = None
+    tab_index: Optional[int] = None
 
     @property
     def short_cwd(self) -> str:
@@ -149,10 +150,14 @@ class TerminalScanner:
 
             window_id, window_title, display = None, None, None
             terminal_app = None
+            tab_index = None
             if self.resolve_windows:
                 ancestors = get_ancestors(pid)
                 terminal_app = detect_terminal_app(pid, ancestors=ancestors)
                 window_id, window_title, display = find_window_for_pid(pid)
+                if terminal_app == "gnome-terminal" or not terminal_app:
+                    from coterminal.tabs import get_gnome_terminal_tab_for_session
+                    tab_index = get_gnome_terminal_tab_for_session(pid, pts_dev=pts_dev)
 
             return TerminalSession(
                 pid=pid,
@@ -167,6 +172,7 @@ class TerminalScanner:
                 window_title=window_title,
                 display=display,
                 terminal_app=terminal_app,
+                tab_index=tab_index,
             )
         except Exception:
             return None

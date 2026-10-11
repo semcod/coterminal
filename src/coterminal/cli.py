@@ -25,14 +25,15 @@ def print_sessions_table(sessions):
         print("No terminal agent sessions found.")
         return
 
-    header = f"{'PID':<8} {'AGENT':<8} {'TTY':<12} {'APP':<16} {'STATE':<6} {'WCHAN':<16} {'WAITING':<8} {'CWD':<28} {'WINDOW'}"
+    header = f"{'PID':<8} {'AGENT':<8} {'TTY':<12} {'APP':<16} {'TAB':<6} {'STATE':<6} {'WCHAN':<16} {'WAITING':<8} {'CWD':<28} {'WINDOW'}"
     print(header)
     print("-" * (len(header) + 20))
     for s in sessions:
         waiting_badge = "YES" if s.is_waiting else "NO"
         app = s.terminal_app or "-"
+        tab_str = f"#{s.tab_index}" if s.tab_index is not None else "-"
         win = f"[{s.window_id}] {s.window_title}" if s.window_id else "-"
-        print(f"{s.pid:<8} {s.name:<8} {str(s.pts_dev):<12} {app:<16} {s.state:<6} {s.wchan:<16} {waiting_badge:<8} {s.short_cwd:<28} {win[:35]}")
+        print(f"{s.pid:<8} {s.name:<8} {str(s.pts_dev):<12} {app:<16} {tab_str:<6} {s.state:<6} {s.wchan:<16} {waiting_badge:<8} {s.short_cwd:<28} {win[:35]}")
 
 
 def print_replay_projection(projection):
@@ -47,7 +48,8 @@ def print_replay_projection(projection):
     print("-" * 70)
     for uri, sess in sorted(projection.sessions.items()):
         print(f"URI:           {uri}")
-        print(f"  Agent:       {sess.agent or 'unknown'} | App: {sess.app or 'unknown'}")
+        tab_info = f" | Tab: #{sess.tab_index}" if sess.tab_index is not None else ""
+        print(f"  Agent:       {sess.agent or 'unknown'} | App: {sess.app or 'unknown'}{tab_info}")
         if sess.cwd:
             print(f"  Directory:   {sess.cwd}")
         print(f"  First seen:  {sess.first_seen}")
