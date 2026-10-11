@@ -651,6 +651,39 @@ def test_cli_list_events_replay_and_once(tmp_path, monkeypatch, capsys):
     assert "COTERMINAL CQRS + ES REPLAY PROJECTION" in out_replay
 
 
+def test_switch_tmux_pane_for_session(monkeypatch):
+    from coterminal.tabs import switch_tmux_pane_for_session, switch_terminal_tab
+
+    called = []
+
+    def mock_run(cmd, *args, **kwargs):
+        called.append(cmd)
+        if len(cmd) > 1 and cmd[1] == "list-panes":
+            return type("CompletedProcess", (), {
+                "returncode": 0,
+                "stdout": "%0 12345 /dev/pts/9\n%1 67890 /dev/pts/10\n",
+            })()
+        return type("CompletedProcess", (), {"returncode": 0, "stdout": ""})()
+
+    monkeypatch.setattr("subprocess.run", mock_run)
+    monkeypatch.setattr("shutil.which", lambda x: "/usr/bin/tmux" if x == "tmux" else None)
+
+    # 1. Switch by PID
+    res_pid = switch_tmux_pane_for_session(12345)
+    assert res_pid is True
+    assert any("select-pane" in c and "%0" in c for c in called)
+
+    # 2. Switch by PTS
+    res_pts = switch_tmux_pane_for_session(99999, pts_dev="/dev/pts/10")
+    assert res_pts is True
+    assert any("select-pane" in c and "%1" in c for c in called)
+
+    # 3. Via high-level switch_terminal_tab with app='tmux'
+    res_tab = switch_terminal_tab(12345, pts_dev="/dev/pts/9", app="tmux")
+    assert res_tab == 0
+
+
+
 
 
 
