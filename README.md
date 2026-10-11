@@ -86,6 +86,8 @@ make stats       # Podsumowanie i metryki zdarzeń
 ```bash
 coterminal list
 coterminal list --waiting-only
+coterminal list --agent agy
+coterminal list --cwd coterminal
 ```
 
 ### 2. Testowe uruchomienie pojedynczego cyklu (dry-run z SubLLM)
