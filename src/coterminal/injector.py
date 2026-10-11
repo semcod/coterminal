@@ -9,13 +9,7 @@ import time
 from pathlib import Path
 from typing import List, Optional
 
-from coterminal.windows import (
-    activate_window,
-    activate_terminal_app,
-    detect_terminal_app,
-    find_window_for_pid,
-    get_proc_pts,
-)
+from coterminal.windows import get_proc_pts
 from coterminal.tabs import switch_terminal_tab
 
 
