@@ -55,6 +55,7 @@ class ReplyAgentLoop:
                     },
                     payload={
                         "is_waiting": s.is_waiting,
+                        "busy_reason": s.busy_reason,
                         "cwd": s.cwd,
                         "state": s.state,
                         "wchan": s.wchan,

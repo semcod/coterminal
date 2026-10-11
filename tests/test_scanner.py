@@ -92,7 +92,19 @@ def test_orchestrator_loop_with_cooldown(monkeypatch, tmp_path):
             is_waiting=True,
             cwd="/home/tom/test",
             terminal_app="gnome-terminal",
-        )
+        ),
+        TerminalSession(
+            pid=99992,
+            name="agy",
+            cmdline="agy",
+            pts_dev="/dev/pts/100",
+            state="S",
+            wchan="futex_do_wait",
+            is_waiting=False,
+            busy_reason="child_task:python3",
+            cwd="/home/tom/test2",
+            terminal_app="gnome-terminal",
+        ),
     ]
     monkeypatch.setattr(loop.scanner, "scan_sessions", lambda: list(mock_sessions))
 
@@ -100,9 +112,14 @@ def test_orchestrator_loop_with_cooldown(monkeypatch, tmp_path):
     res1 = loop.run_once()
     assert len(res1) == 1
 
-    # Check event store recorded InputInjected event
+    # Check event store recorded InputInjected event and SessionDiscovered with busy_reason
     events = loop.event_store.read_all()
     assert any(e.event == "InputInjected" for e in events)
+    discovered = [e for e in events if e.event == "SessionDiscovered"]
+    assert len(discovered) == 2
+    busy_ev = next(e for e in discovered if e.uri == "proc://99992/pts/100")
+    assert busy_ev.payload.get("is_waiting") is False
+    assert busy_ev.payload.get("busy_reason") == "child_task:python3"
 
     # Immediate second run will skip them due to cooldown
     res2 = loop.run_once()
