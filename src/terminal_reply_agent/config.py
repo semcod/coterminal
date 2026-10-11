@@ -28,6 +28,7 @@ class AgentConfig:
     project_rules: List[ProjectRule] = field(default_factory=list)
     blacklist_patterns: List[str] = field(default_factory=list)
     dry_run: bool = False
+    use_subllm: bool = False
 
     @classmethod
     def load(cls, config_path: Optional[str] = None) -> AgentConfig:
@@ -70,6 +71,7 @@ class AgentConfig:
             project_rules=rules,
             blacklist_patterns=data.get("blacklist_patterns", []),
             dry_run=bool(data.get("dry_run", False)),
+            use_subllm=bool(data.get("use_subllm", False)),
         )
 
     def resolve_reply(self, agent_name: str, cwd: Optional[str]) -> str:

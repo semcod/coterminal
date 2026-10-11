@@ -46,6 +46,7 @@ def main() -> int:
     once_parser = subparsers.add_parser("once", help="Run a single scan & reply cycle")
     once_parser.add_argument("--dry-run", action="store_true", help="Simulate without typing")
     once_parser.add_argument("--reply", type=str, default=None, help="Override reply text")
+    once_parser.add_argument("--subllm", action="store_true", help="Use SubLLM (Gemini) to generate replies")
 
     # Command: run / daemon
     run_parser = subparsers.add_parser("run", aliases=["daemon"], help="Run continuous cyclic watcher loop")
@@ -53,6 +54,7 @@ def main() -> int:
     run_parser.add_argument("--cooldown", type=int, default=None, help="Cooldown between replies per PID (default: 300)")
     run_parser.add_argument("--reply", type=str, default=None, help="Default reply text")
     run_parser.add_argument("--dry-run", action="store_true", help="Simulate without typing")
+    run_parser.add_argument("--subllm", action="store_true", help="Use SubLLM (Gemini) to generate replies")
 
     # Command: send
     send_parser = subparsers.add_parser("send", help="Send manual reply to a specific session")
@@ -68,6 +70,7 @@ def main() -> int:
     parser.add_argument("--reply", type=str, default=None, help="Text message/prompt to reply with")
     parser.add_argument("--dry-run", action="store_true", help="Scan and report without typing")
     parser.add_argument("--once", action="store_true", help="Run a single scan cycle and exit")
+    parser.add_argument("--subllm", action="store_true", help="Use SubLLM (Gemini) to generate replies")
 
     args = parser.parse_args()
 
@@ -78,6 +81,8 @@ def main() -> int:
         config.default_reply = args.reply
     if getattr(args, "dry_run", False):
         config.dry_run = True
+    if getattr(args, "subllm", False):
+        config.use_subllm = True
 
     if args.command in ("list", "scan"):
         scanner = TerminalScanner()

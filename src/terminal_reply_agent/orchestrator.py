@@ -54,7 +54,13 @@ class ReplyAgentLoop:
             eligible_sessions.append(s)
 
         for s in eligible_sessions:
-            reply_text = self.config.resolve_reply(s.name, s.cwd)
+            if self.config.use_subllm:
+                from terminal_reply_agent.llm_responder import generate_llm_reply
+                llm_reply = generate_llm_reply(s.name, s.cwd, user_hint=self.config.default_reply)
+                reply_text = llm_reply or self.config.resolve_reply(s.name, s.cwd)
+            else:
+                reply_text = self.config.resolve_reply(s.name, s.cwd)
+
             win_info = f"win={s.window_id} ('{s.window_title}')" if s.window_id else "no window"
             print(f" -> Injecting reply to PID={s.pid} ({s.name}) on {s.pts_dev} ({win_info}) in {s.short_cwd}: {reply_text!r}")
             success = self.injector.inject_reply(
