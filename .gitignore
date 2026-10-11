@@ -9,7 +9,7 @@ build/
 .coterminal.pid
 .coterminal.log
 *.log
-bin/
+/bin/
 .coverage
 target/
 **/target/

@@ -132,11 +132,23 @@ replay:
 stats:
 	coterminal stats
 
-# ── Developer & Instalacja ─────────────────────────────────
+build-rust:
+	cargo build --release --manifest-path crates/coterminal-rs/Cargo.toml
+	@mkdir -p bin
+	cp crates/coterminal-rs/target/release/coterminal-inject bin/coterminal-inject
+	cp crates/coterminal-rs/target/release/coterminal-scan bin/coterminal-scan
+
 build-inject:
 	@mkdir -p bin
-	@gcc -O2 src/coterminal_inject.c -o bin/coterminal-inject
+	@if command -v cargo >/dev/null 2>&1; then \
+		cargo build --release --manifest-path crates/coterminal-rs/Cargo.toml && \
+		cp crates/coterminal-rs/target/release/coterminal-inject bin/coterminal-inject && \
+		cp crates/coterminal-rs/target/release/coterminal-scan bin/coterminal-scan; \
+	else \
+		gcc -O2 src/coterminal_inject.c -o bin/coterminal-inject; \
+	fi
 	@sudo install -m 755 bin/coterminal-inject /usr/local/bin/coterminal-inject 2>/dev/null || true
+	@sudo install -m 755 bin/coterminal-scan /usr/local/bin/coterminal-scan 2>/dev/null || true
 	@sudo setcap cap_sys_admin+ep /usr/local/bin/coterminal-inject 2>/dev/null || true
 
 install: build-inject
