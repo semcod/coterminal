@@ -50,7 +50,7 @@ up:
 	@if [ -f $(PID_FILE) ] && kill -0 $$(cat $(PID_FILE)) 2>/dev/null; then \
 		echo "coterminal is already running (PID: $$(cat $(PID_FILE)))"; \
 	else \
-		setsid coterminal run --interval $(INTERVAL) --cooldown $(COOLDOWN) $(EXTRA_ARGS) </dev/null > $(LOG_FILE) 2>&1 & echo $$! > $(PID_FILE); \
+		setsid env PYTHONUNBUFFERED=1 coterminal run --interval $(INTERVAL) --cooldown $(COOLDOWN) $(EXTRA_ARGS) </dev/null > $(LOG_FILE) 2>&1 & echo $$! > $(PID_FILE); \
 		sleep 1; \
 		if kill -0 $$(cat $(PID_FILE)) 2>/dev/null; then \
 			echo "coterminal started successfully (PID: $$(cat $(PID_FILE)))"; \

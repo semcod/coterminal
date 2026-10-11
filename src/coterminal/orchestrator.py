@@ -39,7 +39,7 @@ class ReplyAgentLoop:
         now = time.time()
 
         timestamp_str = time.strftime('%Y-%m-%d %H:%M:%S')
-        print(f"[{timestamp_str}] Scanned {len(sessions)} terminal agent sessions, {len(waiting_sessions)} waiting for input.")
+        print(f"[{timestamp_str}] Scanned {len(sessions)} terminal agent sessions, {len(waiting_sessions)} waiting for input.", flush=True)
 
         # Emit SessionDiscovered events for each session
         for s in sessions:
@@ -67,7 +67,7 @@ class ReplyAgentLoop:
         for s in waiting_sessions:
             uri = make_proc_uri(s.pid, s.pts_dev, s.terminal_app)
             if self.config.is_blacklisted(s.cwd):
-                print(f"  [SKIPPED] PID {s.pid} ({s.name}) in {s.short_cwd}: matches blacklist pattern.")
+                print(f"  [SKIPPED] PID {s.pid} ({s.name}) in {s.short_cwd}: matches blacklist pattern.", flush=True)
                 self.event_store.append(
                     Event(
                         uri=uri,
@@ -82,7 +82,7 @@ class ReplyAgentLoop:
             elapsed = now - last_time
             if elapsed < self.config.cooldown_seconds:
                 remaining = int(self.config.cooldown_seconds - elapsed)
-                print(f"  [COOLDOWN] PID {s.pid} ({s.name}) waiting, cooldown remaining: {remaining}s")
+                print(f"  [COOLDOWN] PID {s.pid} ({s.name}) waiting, cooldown remaining: {remaining}s", flush=True)
                 self.event_store.append(
                     Event(
                         uri=uri,
@@ -117,7 +117,7 @@ class ReplyAgentLoop:
                 win_parts.append(f"disp={s.display}")
 
             win_info = ", ".join(win_parts) if win_parts else "no window"
-            print(f" -> Injecting reply to PID={s.pid} ({s.name}) on {s.pts_dev} ({win_info}) in {s.short_cwd}: {reply_text!r}")
+            print(f" -> Injecting reply to PID={s.pid} ({s.name}) on {s.pts_dev} ({win_info}) in {s.short_cwd}: {reply_text!r}", flush=True)
             success = self.injector.inject_reply(
                 session_pid=s.pid,
                 text=reply_text,
@@ -160,9 +160,10 @@ class ReplyAgentLoop:
     def run_loop(self, max_cycles: Optional[int] = None):
         print(
             f"Starting coterminal watcher loop (interval: {self.config.interval_seconds}s, "
-            f"cooldown: {self.config.cooldown_seconds}s, dry_run: {self.config.dry_run})..."
+            f"cooldown: {self.config.cooldown_seconds}s, dry_run: {self.config.dry_run})...",
+            flush=True,
         )
-        print(f"Event store: {self.event_store.events_path}")
+        print(f"Event store: {self.event_store.events_path}", flush=True)
         cycles = 0
         try:
             while max_cycles is None or cycles < max_cycles:
@@ -172,4 +173,4 @@ class ReplyAgentLoop:
                     break
                 time.sleep(self.config.interval_seconds)
         except KeyboardInterrupt:
-            print("\nLoop stopped by user.")
+            print("\nLoop stopped by user.", flush=True)
