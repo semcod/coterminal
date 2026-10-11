@@ -10,3 +10,4 @@ build/
 .coterminal.log
 *.log
 bin/
+.coverage

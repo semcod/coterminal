@@ -2,7 +2,7 @@
 
 Demon i narzędzie CLI do automatyzacji pracy z sesjami LLM IDE (`codex`, `agy`, `claude` itp.) w terminalach systemu Ubuntu (GNOME Terminal, PyCharm, xterm, TTY/pts) oparte o architekturę **CQRS + Event Sourcing (ES)**.
 
-Pakiet cyklicznie (domyślnie co 3 minuty / 180 s) skanuje aktywne sesje, wykrywa procesy oczekujące na odpowiedź/treść (`futex_do_wait`, `wait_woken`, `n_tty_read`) i automatycznie wpisuje odpowiedź/polecenie wznowienia (`kontynuuj`, `continue` lub dynamiczne odpowiedzi z SubLLM Gemini). Wszystkie zdarzenia zapisywane są w append-only dzienniku zdarzeń ES, skąd stan systemu może być w dowolnym momencie odtworzony (projekcja read-model).
+Pakiet cyklicznie (domyślnie co 3 minuty / 180 s) skanuje aktywne sesje, weryfikuje ich rzeczywisty stan bezczynności i automatycznie wpisuje odpowiedź/polecenie wznowienia (`kontynuuj`, `continue` lub dynamiczne odpowiedzi z SubLLM Gemini). Wszystkie zdarzenia zapisywane są w append-only dzienniku zdarzeń ES, skąd stan systemu może być w dowolnym momencie odtworzony (projekcja read-model).
 
 ---
 
@@ -16,9 +16,9 @@ uri: proc://542885/pts/24 event: InputInjected ts: 2026-10-11T15:08:12Z agent: c
 
 Format jednej linijki:
 - Identyfikator zasobu (`uri: proc://<pid>/pts/<pts_num>` lub `proc://<pid>/<app>`)
-- Typ zdarzenia (`event: InputInjected`, `SessionDiscovered`, `CooldownSkipped`, `BlacklistSkipped`)
+- Typ zdarzenia (`event: InputInjected`, `KeyInjected`, `SelectInjected`, `SessionDiscovered`, `CooldownSkipped`, `BlacklistSkipped`)
 - Timestamp ISO 8601 (`ts: ...`)
-- Dodatkowe parametry w formacie klucz-wartość (`agent: ...`, `app: ...`, `disp: ...`)
+- Dodatkowe parametry w formacie klucz-wartość (`agent: ...`, `app: ...`, `tab: ...`, `disp: ...`)
 - Payload JSON w klamrach `{ "input": "...", "status": "...", ... }`
 
 Na bazie tych logów odtwarzany jest model projekcji stanu (`coterminal replay`, `coterminal stats`), pokazujący pełną historię interakcji z każdą sesją.
@@ -27,9 +27,22 @@ Na bazie tych logów odtwarzany jest model projekcji stanu (`coterminal replay`,
 
 ## Kluczowe możliwości
 
-- **Wykrywanie procesów i tabów terminali**: skanuje `/proc`, wykrywając aktywne procesy agentów (`agy`, `codex`, `claude`), powiązane urządzenia PTY (`/dev/pts/*`), aplikacje terminalowe (`gnome-terminal`, `pycharm`, `xterm`) oraz właściwy display (`DISPLAY=:1`, `:150`, `:250`).
-- **Inteligentne generowanie odpowiedzi (SubLLM)**: flaga `--subllm` generuje kontekstowe odpowiedzi w języku polskim za pośrednictwem Gemini / subactor.
-- **Odporność na Wayland i Mutter**: automatyczna detekcja socketu `ydotoold` (`/tmp/.ydotool_socket`) oraz obsługa okien multi-display przez `xdotool`.
+- **Bezpośrednie wstrzykiwanie do TTY (`TIOCSTI` & `coterminal-inject`)**:
+  - Dedykowana binarka C z uprawnieniem `cap_sys_admin+ep` wstrzykuje znaki wprost do kolejki wejściowej urządzenia PTY (`/dev/pts/X`).
+  - **Zero fałszywych kliknięć i brak ingerencji w aktywne okna**: nie korzysta z globalnego symulatora myszy/klawiatury ani nie kradnie fokusu GUI.
+  - **Zatwierdzanie klawiszem Enter (Carriage Return `\r`)**: w interaktywnym trybie surowym (raw/cbreak) klawisz Enter to `\r` (0x0D), co natychmiast wyzwala akcję Submit/Enter.
+- **Ochrona przed wpisywaniem w trakcie trwania zadania (Active Task Guard)**:
+  - Automatycznie wykrywa aktywne podprocesy robocze: `bash`, `sh`, `python3`, `pytest`, `make`, `gh`, `git`, `cargo`, `docker` itp.
+  - Odfiltrowuje trwałe sidecary (`twinerd-mcp`, `xtigervnc`, `openbox`, `websockify`, LSP).
+  - Wykrywa wątki w stanie `R` (Running), aktywny streaming markdown w SQLite Codexa oraz spinnery Braille'a w tytule okna.
+  - Sesje wykonujące zadanie są oznaczane jako `BUSY (<powód>)` i bezpiecznie pomijane.
+- **Nawigacja po listach wyboru (Selectlist) i sterowanie kursorami**:
+  - Pełne wsparcie dla kodów ANSI VT100: kursor w górę (`\x1b[A`), w dół (`\x1b[B`), w lewo (`\x1b[C`), w prawo (`\x1b[D`), spacja (` `) oraz Enter (`\r`).
+  - Dedykowane komendy CLI: `coterminal select` oraz `coterminal key`.
+- **Przełączanie tabów zamiast otwierania nowych okien**:
+  - Integracja z D-Bus GTK Actions dla GNOME Terminal (`org.gnome.Terminal.window.active-tab`) pozwala na przełączanie kart bez uruchamiania nowych okien i bez wywoływania `gtk-launch`.
+- **Inteligentne generowanie odpowiedzi (SubLLM)**:
+  - Flaga `--subllm` generuje kontekstowe instrukcje w języku polskim za pośrednictwem Gemini / subactor.
 - **Dziennik zdarzeń i odtwarzanie ES**:
   - `coterminal events` / `coterminal log`: przeglądanie zarejestrowanych zdarzeń.
   - `coterminal replay`: odtwarzanie stanu z logów zdarzeń (read-model).
@@ -42,16 +55,34 @@ Na bazie tych logów odtwarzany jest model projekcji stanu (`coterminal replay`,
 
 ```bash
 cd ~/github/semcod/coterminal
-pip install -e .
+make install
+```
+
+Komenda `make install` automatycznie kompiluje binarkę `coterminal-inject`, nadaje uprawnienie `cap_sys_admin+ep` i instaluje paczkę w trybie editable (`pip install -e .`).
+
+---
+
+## Zarządzanie za pomocą Makefile
+
+```bash
+make up          # Uruchomienie demona w tle (zapisuje .coterminal.pid i loguje do .coterminal.log)
+make status      # Status demona i tabela aktualnych sesji z wykrywaniem stanu WAITING / BUSY
+make logs        # Śledzenie logów demona w czasie rzeczywistym
+make restart     # Restart demona
+make down        # Bezpieczne zatrzymanie demona
+make test        # Uruchomienie pełnego zestawu testów jednostkowych i integracyjnych
+make replay      # Odtworzenie stanu z dziennika CQRS+ES
+make stats       # Podsumowanie i metryki zdarzeń
 ```
 
 ---
 
-## Przykłady użycia
+## Przykłady użycia CLI
 
 ### 1. Podgląd wykrytych sesji terminali
 ```bash
 coterminal list
+coterminal list --waiting-only
 ```
 
 ### 2. Testowe uruchomienie pojedynczego cyklu (dry-run z SubLLM)
@@ -66,21 +97,42 @@ coterminal run --interval 180 --cooldown 300 --subllm
 
 ### 4. Ręczne wysłanie polecenia do konkretnej sesji
 ```bash
+# Wysłanie tekstu z zatwierdzeniem Enter
 coterminal send --pid 542885 --text "echo test"
+
+# Wpisanie tekstu bez wciskania Enter
+coterminal send --pid 542885 --text "komenda" --no-enter
 ```
 
-### 5. Przeglądanie dziennika zdarzeń (Event Sourcing)
+### 5. Nawigacja po menu wyboru (Selectlist)
+```bash
+# Wybór 2 pozycje w dół i zatwierdzenie klawiszem Enter:
+coterminal select --pid 542885 --down 2 --confirm
+
+# Nawigacja: 1 w dół, przełączenie spacją (checkbox) i Enter:
+coterminal select --pid 542885 --down 1 --space --confirm
+```
+
+### 6. Wysłanie pojedynczego klawisza sterującego
+```bash
+coterminal key --pid 542885 --name enter
+coterminal key --pid 542885 --name down --repeat 3
+coterminal key --pid 542885 --name space
+coterminal key --pid 542885 --name esc
+```
+
+### 7. Przeglądanie dziennika zdarzeń (Event Sourcing)
 ```bash
 coterminal events --tail 20
 ```
 
-### 6. Odtworzenie stanu z logu ES (Replay Projection)
+### 8. Odtworzenie stanu z logu ES (Replay Projection)
 ```bash
 coterminal replay
 coterminal replay --uri proc://542885/pts/24
 ```
 
-### 7. Statystyki zdarzeń
+### 9. Statystyki zdarzeń
 ```bash
 coterminal stats
 ```
@@ -115,7 +167,11 @@ blacklist_patterns:
 
 ## Usługa Systemd (User)
 
-Wygeneruj konfigurację:
+Wygeneruj i uruchom usługę systemd dla zalogowanego użytkownika:
+```bash
+make service-install
+```
+Lub ręcznie:
 ```bash
 coterminal service > ~/.config/systemd/user/coterminal.service
 systemctl --user daemon-reload

@@ -524,3 +524,63 @@ finally:
     assert b"SELECTED: Option 3" in out
 
 
+def test_generate_llm_reply(monkeypatch):
+    import sys
+    import types
+    from coterminal.llm_responder import generate_llm_reply
+
+    mock_subllm = types.ModuleType("subllm")
+    mock_resp = types.SimpleNamespace(content="Kontynuuj testy.")
+    mock_subllm.complete = lambda *args, **kwargs: mock_resp
+
+    monkeypatch.setitem(sys.modules, "subllm", mock_subllm)
+    reply = generate_llm_reply("codex", "/home/tom/test", user_hint="hint")
+    assert reply == "Kontynuuj testy."
+
+    # Test failure fallback
+    def mock_fail(*args, **kwargs):
+        raise RuntimeError("API error")
+    mock_subllm.complete = mock_fail
+    assert generate_llm_reply("codex", "/home/tom/test") is None
+
+
+def test_cli_stats_emit_and_service(tmp_path, monkeypatch, capsys):
+    from coterminal import cli
+
+    events_file = str(tmp_path / "cli_stats_events.yaml")
+    monkeypatch.setattr(
+        "sys.argv",
+        ["coterminal", "--events-file", events_file, "emit", "--uri", "proc://1234/pts/1", "--event", "TestEv", "--payload", '{"k": "v"}', "--param", "agent:codex"],
+    )
+    assert cli.main() == 0
+
+    monkeypatch.setattr(
+        "sys.argv",
+        ["coterminal", "--events-file", events_file, "stats"],
+    )
+    assert cli.main() == 0
+
+    monkeypatch.setattr(
+        "sys.argv",
+        ["coterminal", "service"],
+    )
+    assert cli.main() == 0
+    captured = capsys.readouterr()
+    assert "coterminal.service" in captured.out
+
+
+def test_cli_send_no_enter(tmp_path, monkeypatch):
+    from coterminal import cli
+
+    events_file = str(tmp_path / "cli_send_events.yaml")
+    monkeypatch.setattr(
+        "sys.argv",
+        ["coterminal", "--events-file", events_file, "send", "--pid", "9999", "--text", "echo hello", "--no-enter", "--dry-run"],
+    )
+    assert cli.main() == 0
+    store = EventStore(events_file)
+    events = store.read_all()
+    assert any(e.payload.get("no_enter") is True for e in events)
+
+
+
