@@ -192,6 +192,50 @@ def test_events_cqrs_es_serialization_and_replay(tmp_path):
     assert sess.pts_dev == "/dev/pts/24"
 
 
+def test_user_line_format_and_arbitrary_parameters(tmp_path):
+    events_file = tmp_path / "user_events.yaml"
+    store = EventStore(events_file)
+
+    # User's exact requested line pattern: uri: proc://xx/xx {"input": "test"}
+    line_simple = 'uri: proc://1234/pts/5 {"input": "test"}'
+    ev_simple = Event.from_line(line_simple)
+    assert ev_simple is not None
+    assert ev_simple.uri == "proc://1234/pts/5"
+    assert ev_simple.payload == {"input": "test"}
+    assert ev_simple.event == "InputInjected"
+    store.append(ev_simple)
+
+    # Line with arbitrary multiple parameters (quotes, paths, custom tags)
+    line_multi = 'uri: proc://5678/gnome-terminal agent: agy role: "worker-agent" cwd: "/home/tom/my repo" disp: :1 custom_flag: 42 {"input": "echo test", "extra": "data"}'
+    ev_multi = Event.from_line(line_multi)
+    assert ev_multi is not None
+    assert ev_multi.uri == "proc://5678/gnome-terminal"
+    assert ev_multi.params["agent"] == "agy"
+    assert ev_multi.params["role"] == "worker-agent"
+    assert ev_multi.params["cwd"] == "/home/tom/my repo"
+    assert ev_multi.params["disp"] == ":1"
+    assert ev_multi.params["custom_flag"] == "42"
+    assert ev_multi.payload["input"] == "echo test"
+    store.append(ev_multi)
+
+    # Replay and verify reconstructed state
+    proj = store.replay()
+    assert proj.total_events == 2
+
+    s1 = proj.sessions["proc://1234/pts/5"]
+    assert s1.pid == 1234
+    assert s1.pts_dev == "/dev/pts/5"
+    assert s1.last_input == "test"
+    assert s1.injection_count == 1
+
+    s2 = proj.sessions["proc://5678/gnome-terminal"]
+    assert s2.pid == 5678
+    assert s2.agent == "agy"
+    assert s2.cwd == "/home/tom/my repo"
+    assert s2.last_input == "echo test"
+    assert s2.injection_count == 1
+
+
 def test_make_proc_uri():
     assert make_proc_uri(1234, "/dev/pts/5") == "proc://1234/pts/5"
     assert make_proc_uri(5678, app="gnome-terminal") == "proc://5678/gnome-terminal"

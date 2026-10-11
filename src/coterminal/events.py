@@ -39,10 +39,21 @@ class Event:
 
     def to_line(self) -> str:
         """Serialize event to a single line containing URI, parameters, and payload."""
-        parts = [f"uri: {self.uri}", f"event: {self.event}", f"ts: {self.ts}"]
+        parts = [f"uri: {self.uri}"]
+        if self.event:
+            parts.append(f"event: {self.event}")
+        if self.ts:
+            parts.append(f"ts: {self.ts}")
+
         for k, v in sorted(self.params.items()):
             if k not in ("uri", "event", "ts"):
-                parts.append(f"{k}: {v}")
+                # Quote if value contains space or quotes
+                val_str = str(v)
+                if any(c in val_str for c in " \t\n\"'"):
+                    clean_v = val_str.replace('"', '\\"')
+                    parts.append(f'{k}: "{clean_v}"')
+                else:
+                    parts.append(f"{k}: {val_str}")
 
         payload_json = json.dumps(self.payload, ensure_ascii=False) if self.payload else "{}"
         return " ".join(parts) + " " + payload_json
@@ -59,7 +70,8 @@ class Event:
             try:
                 data = json.loads(line)
                 uri = data.pop("uri", "proc://unknown")
-                event_name = data.pop("event", "UnknownEvent")
+                default_event = "InputInjected" if "input" in data else "SessionEvent"
+                event_name = data.pop("event", default_event)
                 ts = data.pop("ts", datetime.now(timezone.utc).isoformat())
                 params = data.pop("params", {})
                 return cls(uri=uri, event=event_name, ts=ts, params=params, payload=data)
@@ -79,14 +91,19 @@ class Event:
         else:
             prefix_str = line
 
-        # Parse key: value pairs from prefix
-        # Regex matches key: value tokens where value does not contain spaces until next key:
-        # e.g. "uri: proc://1234/pts/1 event: InputInjected ts: 2026-10-11T12:00:00Z"
-        tokens = re.findall(r"([a-zA-Z0-9_\-]+):\s*([^\s{}]+)", prefix_str)
-        token_dict = dict(tokens)
+        # Parse key: value pairs from prefix using quote-aware regex
+        # Matches key: "value with spaces" or key: 'val' or key: val
+        token_pattern = re.compile(r'([a-zA-Z0-9_\-]+):\s*(?:\"([^\"]*)\"|\'([^\']*)\'|([^\s{}]+))')
+        token_dict = {}
+        for m in token_pattern.finditer(prefix_str):
+            k = m.group(1)
+            v = m.group(2) if m.group(2) is not None else (m.group(3) if m.group(3) is not None else m.group(4))
+            token_dict[k] = v
 
         uri = token_dict.pop("uri", "proc://unknown")
-        event_name = token_dict.pop("event", "UnknownEvent")
+        # Infer event name if not explicitly provided
+        default_event = "InputInjected" if ("input" in payload or "input" in token_dict) else "SessionEvent"
+        event_name = token_dict.pop("event", default_event)
         ts = token_dict.pop("ts", datetime.now(timezone.utc).isoformat())
 
         return cls(
@@ -167,9 +184,10 @@ class ReplayProjection:
         elif "cwd" in event.payload:
             sess.cwd = event.payload["cwd"]
 
-        if event.event == "InputInjected":
+        input_val = event.payload.get("input") or event.params.get("input")
+        if event.event == "InputInjected" or input_val:
             sess.last_injected = event.ts
-            sess.last_input = event.payload.get("input")
+            sess.last_input = input_val
             sess.injection_count += 1
 
 
