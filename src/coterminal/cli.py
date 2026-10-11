@@ -85,6 +85,8 @@ def main() -> int:
     # Command: list / scan
     scan_parser = subparsers.add_parser("list", aliases=["scan"], help="List detected terminal agent sessions")
     scan_parser.add_argument("--waiting-only", action="store_true", help="Show only sessions waiting for input")
+    scan_parser.add_argument("--agent", type=str, default=None, help="Filter sessions by agent name (e.g. agy, codex)")
+    scan_parser.add_argument("--cwd", "--filter", dest="cwd", type=str, default=None, help="Filter sessions by path substring in CWD")
 
     # Command: once
     once_parser = subparsers.add_parser("once", help="Run a single scan & reply cycle")
@@ -176,6 +178,10 @@ def main() -> int:
         sessions = scanner.scan_sessions()
         if args.waiting_only:
             sessions = [s for s in sessions if s.is_waiting]
+        if getattr(args, "agent", None):
+            sessions = [s for s in sessions if s.name.lower() == args.agent.lower()]
+        if getattr(args, "cwd", None):
+            sessions = [s for s in sessions if args.cwd.lower() in (s.cwd or "").lower()]
         print_sessions_table(sessions)
         return 0
 

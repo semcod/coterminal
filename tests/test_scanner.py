@@ -631,8 +631,12 @@ def test_cli_list_events_replay_and_once(tmp_path, monkeypatch, capsys):
 
     events_file = str(tmp_path / "cli_test_events.yaml")
 
-    # 1. Test coterminal list --waiting-only
+    # 1. Test coterminal list --waiting-only, --agent, and --cwd
     monkeypatch.setattr("sys.argv", ["coterminal", "list", "--waiting-only"])
+    assert cli.main() == 0
+    capsys.readouterr()
+
+    monkeypatch.setattr("sys.argv", ["coterminal", "list", "--agent", "agy", "--cwd", "coterminal"])
     assert cli.main() == 0
     capsys.readouterr()
 
