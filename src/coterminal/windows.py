@@ -19,6 +19,21 @@ def get_parent_pid(pid: int) -> Optional[int]:
         return None
 
 
+def get_proc_pts(pid: int) -> Optional[str]:
+    """Resolve the /dev/pts/X device for a given PID from /proc."""
+    try:
+        with open(f"/proc/{pid}/stat", "r", encoding="utf-8") as f:
+            tty_nr = int(f.read().split()[6])
+            if tty_nr > 0:
+                minor = tty_nr & 0xFF
+                pts_path = f"/dev/pts/{minor}"
+                if os.path.exists(pts_path):
+                    return pts_path
+    except Exception:
+        pass
+    return None
+
+
 def get_ancestors(pid: int, max_depth: int = 6) -> List[int]:
     """Return list of ancestor PIDs up to max_depth."""
     ancestors: List[int] = []

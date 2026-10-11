@@ -320,3 +320,13 @@ def test_events_tab_index_projection(tmp_path):
     assert sess.tab_index == 2
     assert sess.app == "gnome-terminal"
     assert sess.last_input == "echo test"
+
+
+def test_direct_pty_injection():
+    injector = TerminalInjector()
+    bin_path = injector._find_injector_binary()
+    assert bin_path is not None
+    assert os.path.exists(bin_path)
+
+    res = injector._inject_via_direct_pty("/dev/pts/nonexistent9999", "test")
+    assert res is False

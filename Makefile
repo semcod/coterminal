@@ -133,7 +133,13 @@ stats:
 	coterminal stats
 
 # ── Developer & Instalacja ─────────────────────────────────
-install:
+build-inject:
+	@mkdir -p bin
+	@gcc -O2 src/coterminal_inject.c -o bin/coterminal-inject
+	@sudo install -m 755 bin/coterminal-inject /usr/local/bin/coterminal-inject 2>/dev/null || true
+	@sudo setcap cap_sys_admin+ep /usr/local/bin/coterminal-inject 2>/dev/null || true
+
+install: build-inject
 	pip install -e .
 
 test:

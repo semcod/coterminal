@@ -9,3 +9,4 @@ build/
 .coterminal.pid
 .coterminal.log
 *.log
+bin/
