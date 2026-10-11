@@ -6,3 +6,6 @@ dist/
 build/
 .venv/
 .worktrees/
+.coterminal.pid
+.coterminal.log
+*.log
