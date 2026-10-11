@@ -626,5 +626,31 @@ def test_rust_scanner_and_fallback(monkeypatch):
     assert os.path.exists(inj_bin)
 
 
+def test_cli_list_events_replay_and_once(tmp_path, monkeypatch, capsys):
+    from coterminal import cli
+
+    events_file = str(tmp_path / "cli_test_events.yaml")
+
+    # 1. Test coterminal list --waiting-only
+    monkeypatch.setattr("sys.argv", ["coterminal", "list", "--waiting-only"])
+    assert cli.main() == 0
+    capsys.readouterr()
+
+    # 2. Test coterminal once --dry-run
+    monkeypatch.setattr("sys.argv", ["coterminal", "--events-file", events_file, "once", "--dry-run"])
+    assert cli.main() == 0
+
+    # 3. Test coterminal events
+    monkeypatch.setattr("sys.argv", ["coterminal", "--events-file", events_file, "events", "--tail", "10"])
+    assert cli.main() == 0
+
+    # 4. Test coterminal replay
+    monkeypatch.setattr("sys.argv", ["coterminal", "--events-file", events_file, "replay"])
+    assert cli.main() == 0
+    out_replay = capsys.readouterr().out
+    assert "COTERMINAL CQRS + ES REPLAY PROJECTION" in out_replay
+
+
+
 
 
