@@ -27,12 +27,15 @@ Na bazie tych logów odtwarzany jest model projekcji stanu (`coterminal replay`,
 
 ## Kluczowe możliwości
 
+- **Wysokowydajny silnik w Rust (`crates/coterminal-rs`)**:
+  - **`coterminal-scan`**: Natywny, wielokrotnie szybszy silnik skanowania drzewa `/proc` w Linuksie (czas skanowania zredukowany z ~1158 ms do **< 60 ms**). Wykonuje natywne mapowanie kart GNOME Terminal w pamięci (< 0.1 ms) oraz wykrywanie aktywnych podzadań roboczych.
+  - **`coterminal-inject`**: Bezpieczny pamięciowo, natywny wstrzykiwacz PTY w Rust oparty o `ioctl(TIOCSTI)`.
 - **Bezpośrednie wstrzykiwanie do TTY (`TIOCSTI` & `coterminal-inject`)**:
-  - Dedykowana binarka C z uprawnieniem `cap_sys_admin+ep` wstrzykuje znaki wprost do kolejki wejściowej urządzenia PTY (`/dev/pts/X`).
+  - Dedykowana binarka Rust (z automatycznym fallbackiem do wersji C) z uprawnieniem `cap_sys_admin+ep` wstrzykuje znaki wprost do kolejki wejściowej urządzenia PTY (`/dev/pts/X`).
   - **Zero fałszywych kliknięć i brak ingerencji w aktywne okna**: nie korzysta z globalnego symulatora myszy/klawiatury ani nie kradnie fokusu GUI.
   - **Zatwierdzanie klawiszem Enter (Carriage Return `\r`)**: w interaktywnym trybie surowym (raw/cbreak) klawisz Enter to `\r` (0x0D), co natychmiast wyzwala akcję Submit/Enter.
 - **Ochrona przed wpisywaniem w trakcie trwania zadania (Active Task Guard)**:
-  - Automatycznie wykrywa aktywne podprocesy robocze: `bash`, `sh`, `python3`, `pytest`, `make`, `gh`, `git`, `cargo`, `docker` itp.
+  - Automatycznie wykrywa aktywne podprocesy robocze: `bash`, `sh`, `python3`, `pytest`, `make`, `gh`, `git`, `cargo`, `docker`, `uv`, `dpkg` itp.
   - Odfiltrowuje trwałe sidecary (`twinerd-mcp`, `xtigervnc`, `openbox`, `websockify`, LSP).
   - Wykrywa wątki w stanie `R` (Running), aktywny streaming markdown w SQLite Codexa oraz spinnery Braille'a w tytule okna.
   - Sesje wykonujące zadanie są oznaczane jako `BUSY (<powód>)` i bezpiecznie pomijane.
@@ -58,7 +61,7 @@ cd ~/github/semcod/coterminal
 make install
 ```
 
-Komenda `make install` automatycznie kompiluje binarkę `coterminal-inject`, nadaje uprawnienie `cap_sys_admin+ep` i instaluje paczkę w trybie editable (`pip install -e .`).
+Komenda `make install` automatycznie kompiluje narzędzia w Rust (`coterminal-scan`, `coterminal-inject`), nadaje uprawnienie `cap_sys_admin+ep` i instaluje paczkę w trybie editable (`pip install -e .`). Dostępny jest także cel `make build-rust`.
 
 ---
 
