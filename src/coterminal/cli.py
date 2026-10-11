@@ -25,15 +25,18 @@ def print_sessions_table(sessions):
         print("No terminal agent sessions found.")
         return
 
-    header = f"{'PID':<8} {'AGENT':<8} {'TTY':<12} {'APP':<16} {'TAB':<6} {'STATE':<6} {'WCHAN':<16} {'WAITING':<8} {'CWD':<28} {'WINDOW'}"
+    header = f"{'PID':<8} {'AGENT':<8} {'TTY':<12} {'APP':<16} {'TAB':<6} {'STATE':<6} {'STATUS':<26} {'CWD':<28} {'WINDOW'}"
     print(header)
     print("-" * (len(header) + 20))
     for s in sessions:
-        waiting_badge = "YES" if s.is_waiting else "NO"
+        if s.is_waiting:
+            status_str = "WAITING"
+        else:
+            status_str = f"BUSY ({s.busy_reason or 'running'})"
         app = s.terminal_app or "-"
         tab_str = f"#{s.tab_index}" if s.tab_index is not None else "-"
         win = f"[{s.window_id}] {s.window_title}" if s.window_id else "-"
-        print(f"{s.pid:<8} {s.name:<8} {str(s.pts_dev):<12} {app:<16} {tab_str:<6} {s.state:<6} {s.wchan:<16} {waiting_badge:<8} {s.short_cwd:<28} {win[:35]}")
+        print(f"{s.pid:<8} {s.name:<8} {str(s.pts_dev):<12} {app:<16} {tab_str:<6} {s.state:<6} {status_str:<26} {s.short_cwd:<28} {win[:35]}")
 
 
 def print_replay_projection(projection):
@@ -102,7 +105,27 @@ def main() -> int:
     send_parser = subparsers.add_parser("send", help="Send manual reply to a specific session")
     send_parser.add_argument("--pid", type=int, required=True, help="Process ID of the agent session")
     send_parser.add_argument("--text", type=str, required=True, help="Text to inject")
+    send_parser.add_argument("--no-enter", action="store_true", help="Do not submit with Enter")
     send_parser.add_argument("--dry-run", action="store_true", help="Simulate without typing")
+
+    # Command: key
+    key_parser = subparsers.add_parser("key", help="Send navigation key (up, down, left, right, enter, space, tab, esc)")
+    key_parser.add_argument("--pid", type=int, required=True, help="Process ID of the agent session")
+    key_parser.add_argument("--name", type=str, required=True, help="Key name (up, down, left, right, enter, space, tab, esc)")
+    key_parser.add_argument("--repeat", type=int, default=1, help="Number of times to press the key")
+    key_parser.add_argument("--dry-run", action="store_true", help="Simulate without typing")
+
+    # Command: select
+    select_parser = subparsers.add_parser("select", help="Navigate an interactive select list using cursor keys")
+    select_parser.add_argument("--pid", type=int, required=True, help="Process ID of the agent session")
+    select_parser.add_argument("--up", type=int, default=0, help="Number of times to press Up arrow")
+    select_parser.add_argument("--down", type=int, default=0, help="Number of times to press Down arrow")
+    select_parser.add_argument("--left", type=int, default=0, help="Number of times to press Left arrow")
+    select_parser.add_argument("--right", type=int, default=0, help="Number of times to press Right arrow")
+    select_parser.add_argument("--space", action="store_true", help="Press Space key to toggle selection")
+    select_parser.add_argument("--confirm", action="store_true", default=True, help="Confirm selection with Enter (default: True)")
+    select_parser.add_argument("--no-confirm", action="store_false", dest="confirm", help="Do not confirm with Enter")
+    select_parser.add_argument("--dry-run", action="store_true", help="Simulate without typing")
 
     # Command: events / log
     events_parser = subparsers.add_parser("events", aliases=["log"], help="Display recorded CQRS+ES events from log")
@@ -114,7 +137,7 @@ def main() -> int:
     replay_parser.add_argument("--uri", type=str, default=None, help="Filter by session URI")
 
     # Command: stats
-    stats_parser = subparsers.add_parser("stats", help="Show aggregate CQRS+ES event statistics")
+    subparsers.add_parser("stats", help="Show aggregate CQRS+ES event statistics")
 
     # Command: emit
     emit_parser = subparsers.add_parser("emit", help="Emit a custom CQRS event into the event store")
@@ -159,17 +182,90 @@ def main() -> int:
 
     elif args.command == "send":
         injector = TerminalInjector()
-        ok = injector.inject_reply(session_pid=args.pid, text=args.text, dry_run=args.dry_run)
+        ok = injector.inject_reply(
+            session_pid=args.pid,
+            text=args.text,
+            no_enter=args.no_enter,
+            dry_run=args.dry_run,
+        )
         print("Success" if ok else "Failed")
 
-        # Record manual event in store
         uri = make_proc_uri(args.pid)
         store.append(
             Event(
                 uri=uri,
                 event="InputInjected",
                 params={"manual": "true"},
-                payload={"input": args.text, "status": "success" if ok else "failed", "dry_run": args.dry_run},
+                payload={
+                    "input": args.text,
+                    "no_enter": args.no_enter,
+                    "status": "success" if ok else "failed",
+                    "dry_run": args.dry_run,
+                },
+            )
+        )
+        return 0 if ok else 1
+
+    elif args.command == "key":
+        injector = TerminalInjector()
+        ok = injector.inject_key(
+            session_pid=args.pid,
+            key_name=args.name,
+            repeat=args.repeat,
+            dry_run=args.dry_run,
+        )
+        print("Success" if ok else "Failed")
+
+        uri = make_proc_uri(args.pid)
+        store.append(
+            Event(
+                uri=uri,
+                event="KeyInjected",
+                params={"manual": "true"},
+                payload={
+                    "key": args.name,
+                    "repeat": args.repeat,
+                    "status": "success" if ok else "failed",
+                    "dry_run": args.dry_run,
+                },
+            )
+        )
+        return 0 if ok else 1
+
+    elif args.command == "select":
+        injector = TerminalInjector()
+        moves = []
+        if args.down > 0:
+            moves.extend(["down"] * args.down)
+        if args.up > 0:
+            moves.extend(["up"] * args.up)
+        if args.left > 0:
+            moves.extend(["left"] * args.left)
+        if args.right > 0:
+            moves.extend(["right"] * args.right)
+        if args.space:
+            moves.append("space")
+
+        ok = injector.inject_selectlist(
+            session_pid=args.pid,
+            moves=moves,
+            confirm=args.confirm,
+            dry_run=args.dry_run,
+        )
+        print("Success" if ok else "Failed")
+
+        uri = make_proc_uri(args.pid)
+        store.append(
+            Event(
+                uri=uri,
+                event="SelectInjected",
+                params={"manual": "true"},
+                payload={
+                    "moves": moves,
+                    "confirm": args.confirm,
+                    "status": "success" if ok else "failed",
+                    "dry_run": args.dry_run,
+                },
             )
         )
         return 0 if ok else 1

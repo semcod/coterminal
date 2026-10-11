@@ -330,3 +330,123 @@ def test_direct_pty_injection():
 
     res = injector._inject_via_direct_pty("/dev/pts/nonexistent9999", "test")
     assert res is False
+
+
+def test_active_child_tasks_detection():
+    from coterminal.scanner import TerminalScanner, is_persistent_sidecar
+
+    assert is_persistent_sidecar("twinerd-mcp", "") is True
+    assert is_persistent_sidecar("python3", "/path/to/mcp-client") is True
+    assert is_persistent_sidecar("python3", "python3 -m pytest") is False
+    assert is_persistent_sidecar("bash", "bash test.sh") is False
+
+    scanner = TerminalScanner(resolve_windows=False)
+    ppid_map = {
+        100: [101, 102],
+        101: [103],
+    }
+    info_map = {
+        101: ("twinerd-mcp", "S"),
+        102: ("python3", "S"),
+        103: ("xtigervnc", "S"),
+    }
+    active = scanner._get_active_child_tasks(100, ppid_map, info_map)
+    # python3 should be detected, while twinerd-mcp and xtigervnc should be ignored
+    assert len(active) == 1
+    assert active[0][0] == 102
+    assert active[0][1] == "python3"
+
+
+def test_spinner_and_busy_indicators():
+    from coterminal.scanner import BRAILLE_SPINNERS, BUSY_TITLE_WORDS
+
+    assert "⠋" in BRAILLE_SPINNERS
+    assert "⠙" in BRAILLE_SPINNERS
+    assert "(running)" in BUSY_TITLE_WORDS
+    assert "[thinking]" in BUSY_TITLE_WORDS
+
+
+def test_injector_key_and_selectlist():
+    injector = TerminalInjector()
+    # Dry run key injection
+    assert injector.inject_key(1234, "up", repeat=2, pts_dev="/dev/pts/1", dry_run=True) is True
+    assert injector.inject_key(1234, "enter", pts_dev="/dev/pts/1", dry_run=True) is True
+    # Dry run selectlist injection
+    assert injector.inject_selectlist(1234, moves=["down", "down", "space"], confirm=True, pts_dev="/dev/pts/1", dry_run=True) is True
+
+
+def test_direct_pty_real_keys_and_enter_submission():
+    import pty
+    import subprocess
+    import select
+    import time
+
+    injector = TerminalInjector()
+    bin_path = injector._find_injector_binary()
+    if not bin_path or not os.path.exists(bin_path):
+        pytest.skip("coterminal-inject binary not found")
+
+    master, slave = pty.openpty()
+    slave_name = os.ttyname(slave)
+
+    try:
+        # 1. Test text injection with Carriage Return Enter
+        res = subprocess.run([bin_path, slave_name, "test_cmd"], capture_output=True, timeout=2.0)
+        assert res.returncode == 0
+        r, _, _ = select.select([master], [], [], 0.5)
+        assert master in r
+        out = os.read(master, 1024)
+        assert b"test_cmd\r" in out
+
+        # 2. Test key injection (down arrow \x1b[B)
+        res_key = subprocess.run([bin_path, slave_name, "--key", "down"], capture_output=True, timeout=2.0)
+        assert res_key.returncode == 0
+        r, _, _ = select.select([master], [], [], 0.5)
+        assert master in r
+        out_key = os.read(master, 1024)
+        # In canonical terminal echo, ESC is rendered as ^[, so \x1b[B appears as ^[[B
+        assert b"\x1b[B" in out_key or b"^[[B" in out_key
+
+        # 3. Test keys sequence (up, space, enter)
+        res_keys = subprocess.run([bin_path, slave_name, "--keys", "up,space,enter"], capture_output=True, timeout=2.0)
+        assert res_keys.returncode == 0
+        collected = b""
+        start = time.time()
+        while time.time() - start < 1.0:
+            r, _, _ = select.select([master], [], [], 0.1)
+            if r:
+                collected += os.read(master, 1024)
+                if b"\r" in collected or b"\n" in collected:
+                    break
+        # Up arrow appears as \x1b[A or ^[[A, space as ' ', and Enter as \r or \r\n
+        assert b"\x1b[A" in collected or b"^[[A" in collected
+        assert b" " in collected
+        assert b"\r" in collected or b"\n" in collected
+    finally:
+        os.close(master)
+        os.close(slave)
+
+
+def test_cli_key_and_select_commands(tmp_path, monkeypatch):
+    from coterminal import cli
+
+    events_file = str(tmp_path / "cli_test_events.yaml")
+    monkeypatch.setattr(
+        "sys.argv",
+        ["coterminal", "--events-file", events_file, "key", "--pid", "9999", "--name", "down", "--dry-run"],
+    )
+    rc_key = cli.main()
+    assert rc_key == 0
+
+    monkeypatch.setattr(
+        "sys.argv",
+        ["coterminal", "--events-file", events_file, "select", "--pid", "9999", "--down", "2", "--space", "--dry-run"],
+    )
+    rc_sel = cli.main()
+    assert rc_sel == 0
+
+    store = EventStore(events_file)
+    events = store.read_all()
+    assert any(e.event == "KeyInjected" for e in events)
+    assert any(e.event == "SelectInjected" for e in events)
+
