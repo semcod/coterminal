@@ -1,0 +1,86 @@
+"""Cyclic orchestrator loop running periodically (default: every 180s = 3 minutes)."""
+
+from __future__ import annotations
+
+import time
+from typing import Optional, List, Dict
+from terminal_reply_agent.scanner import TerminalScanner, TerminalSession
+from terminal_reply_agent.injector import TerminalInjector
+from terminal_reply_agent.config import AgentConfig
+
+
+class ReplyAgentLoop:
+    def __init__(
+        self,
+        config: Optional[AgentConfig] = None,
+        interval_seconds: Optional[int] = None,
+        default_reply: Optional[str] = None,
+        dry_run: Optional[bool] = None,
+    ):
+        self.config = config or AgentConfig.load()
+        if interval_seconds is not None:
+            self.config.interval_seconds = interval_seconds
+        if default_reply is not None:
+            self.config.default_reply = default_reply
+        if dry_run is not None:
+            self.config.dry_run = dry_run
+
+        self.scanner = TerminalScanner()
+        self.injector = TerminalInjector()
+        # Track last injection time per PID to enforce cooldown
+        self._last_injected: Dict[int, float] = {}
+
+    def run_once(self) -> List[TerminalSession]:
+        sessions = self.scanner.scan_sessions()
+        waiting_sessions = [s for s in sessions if s.is_waiting]
+        now = time.time()
+
+        timestamp_str = time.strftime('%Y-%m-%d %H:%M:%S')
+        print(f"[{timestamp_str}] Scanned {len(sessions)} terminal agent sessions, {len(waiting_sessions)} waiting for input.")
+
+        eligible_sessions = []
+        for s in waiting_sessions:
+            if self.config.is_blacklisted(s.cwd):
+                print(f"  [SKIPPED] PID {s.pid} ({s.name}) in {s.short_cwd}: matches blacklist pattern.")
+                continue
+
+            last_time = self._last_injected.get(s.pid, 0.0)
+            elapsed = now - last_time
+            if elapsed < self.config.cooldown_seconds:
+                remaining = int(self.config.cooldown_seconds - elapsed)
+                print(f"  [COOLDOWN] PID {s.pid} ({s.name}) waiting, cooldown remaining: {remaining}s")
+                continue
+
+            eligible_sessions.append(s)
+
+        for s in eligible_sessions:
+            reply_text = self.config.resolve_reply(s.name, s.cwd)
+            win_info = f"win={s.window_id} ('{s.window_title}')" if s.window_id else "no window"
+            print(f" -> Injecting reply to PID={s.pid} ({s.name}) on {s.pts_dev} ({win_info}) in {s.short_cwd}: {reply_text!r}")
+            success = self.injector.inject_reply(
+                session_pid=s.pid,
+                text=reply_text,
+                pts_dev=s.pts_dev,
+                window_id=s.window_id,
+                dry_run=self.config.dry_run,
+            )
+            if success:
+                self._last_injected[s.pid] = now
+
+        return eligible_sessions
+
+    def run_loop(self, max_cycles: Optional[int] = None):
+        print(
+            f"Starting terminal reply watcher loop (interval: {self.config.interval_seconds}s, "
+            f"cooldown: {self.config.cooldown_seconds}s, dry_run: {self.config.dry_run})..."
+        )
+        cycles = 0
+        try:
+            while max_cycles is None or cycles < max_cycles:
+                self.run_once()
+                cycles += 1
+                if max_cycles is not None and cycles >= max_cycles:
+                    break
+                time.sleep(self.config.interval_seconds)
+        except KeyboardInterrupt:
+            print("\nLoop stopped by user.")
