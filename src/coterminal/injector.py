@@ -397,7 +397,8 @@ class TerminalInjector:
                 timeout=5.0,
             )
             if res.returncode != 0:
-                if "does not support the virtual keyboard protocol" in res.stderr:
+                stderr = (res.stderr or "").casefold()
+                if "not support" in stderr and "virtual keyboard protocol" in stderr:
                     self._wtype_supported = False
                 return False
 

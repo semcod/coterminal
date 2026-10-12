@@ -14,7 +14,7 @@ CC ?= gcc
 
 .PHONY: help up start down stop restart status run once dry-run list scan \
         events log logs replay stats test verify verify-python verify-native \
-        verify-rust verify-c install clean service-install
+        verify-rust verify-c build-rust build-inject install clean service-install
 
 # ── Domyślna pomoc ─────────────────────────────────────────
 help:
