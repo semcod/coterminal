@@ -128,11 +128,34 @@ def test_rules_answer_question_instead_of_continuation():
     )
 
 
-def test_quota_screen_does_not_receive_continue():
+@pytest.mark.parametrize(
+    "message",
+    [
+        "Individual quota reached. Resets in 2h",
+        "You've hit your limit · resets at 4pm",
+        "You’ve hit your limit · resets at 4pm",
+        "You have reached your usage limit",
+        "Quota exhausted. Try again later",
+        "Quota exceeded",
+        "Rate limit exceeded",
+        "Too many requests",
+    ],
+)
+@pytest.mark.parametrize("use_subllm", [False, True])
+def test_quota_screen_does_not_receive_continue(message, use_subllm, monkeypatch):
+    def unexpected_llm(*args, **kwargs):
+        pytest.fail("Exhausted quota must not invoke SubLLM")
+
+    monkeypatch.setattr("coterminal.llm_responder.generate_llm_action", unexpected_llm)
     action = plan_action(
-        session(), context("Individual quota reached. Resets in 2h\n>"), AgentConfig()
+        session(), context(f"{message}\n>"), AgentConfig(use_subllm=use_subllm)
     )
     assert action.type == "noop"
+
+
+def test_discussion_of_a_quota_is_not_a_limit_error():
+    action = plan_action(session(), context("Quota remaining: 25%\n>"), AgentConfig())
+    assert action.type == "reply"
 
 
 @pytest.mark.parametrize("reply", ["continue", "kontynuuj"])

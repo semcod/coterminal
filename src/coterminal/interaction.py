@@ -156,7 +156,10 @@ def plan_action(session, context, config) -> Action:
             reason="Approval dialog needs an explicit answer or a configured interaction rule",
         )
     if re.search(
-        r"quota reached|(?:usage|rate|individual) limit (?:reached|exceeded)|too many requests",
+        r"\bquota (?:reached|exceeded|exhausted)\b"
+        r"|\b(?:usage|rate|individual) limit (?:reached|exceeded)\b"
+        r"|\byou(?:['’]ve| have) (?:hit|reached) (?:your|the) (?:usage |rate )?limit\b"
+        r"|\btoo many requests\b",
         "\n".join(context.text.splitlines()[-30:]),
         re.IGNORECASE,
     ):
