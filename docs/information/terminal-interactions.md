@@ -3,19 +3,19 @@
   "schema": "wellmanifest.docs/document/v1",
   "id": "terminal-interactions",
   "kind": "information",
-  "version": 2,
+  "version": 3,
   "title": "Odpowiedzi na pytania i sterowanie menu Claude/Codex",
   "status": "implemented",
   "owner": "semcod/coterminal",
   "created": "2026-10-12",
   "updated": "2026-10-12",
   "review_after": "2027-01-12",
-  "source_revision": "b6221b66481c01b88b5c5fe518e2a8a37a16af0e",
+  "source_revision": "a815c5523d38e17f5c926570ddc81b83b6888714",
   "affected_repositories": ["semcod/coterminal"],
   "evidence": [
-    "repo://semcod/coterminal/tests/test_interaction.py#b6221b66481c01b88b5c5fe518e2a8a37a16af0e",
-    "repo://semcod/coterminal/tests/test_scanner.py#b6221b66481c01b88b5c5fe518e2a8a37a16af0e",
-    "repo://semcod/coterminal/crates/coterminal-rs/src/bin/inject.rs#b6221b66481c01b88b5c5fe518e2a8a37a16af0e"
+    "repo://semcod/coterminal/tests/test_interaction.py#a815c5523d38e17f5c926570ddc81b83b6888714",
+    "repo://semcod/coterminal/tests/test_scanner.py#a815c5523d38e17f5c926570ddc81b83b6888714",
+    "repo://semcod/coterminal/crates/coterminal-rs/src/bin/inject.rs#a815c5523d38e17f5c926570ddc81b83b6888714"
   ]
 }
 ---
@@ -35,7 +35,7 @@ Komendy `wrap`, `context`, `interact`, `key` oraz pętla `once`/`run`; transport
 <!-- docs:section evidence -->
 ## Evidence
 
-Na Ubuntu 2026-10-12 przeszło 122 testy Python oraz test protokołu klawiszy w Rust. Testy integracyjne uruchamiają własne terminale i sprawdzają rzeczywiste bajty: wybór „YAML” wysyła Down + Enter, a `shift+left,enter` wysyła `ESC[1;2D` + Enter. Wrapper renderuje ekran, przekazuje wejście i usuwa snapshot po wyjściu lub SIGTERM. Testy obejmują brak kontekstu, ponowne użycie PID, niezgodne PTY, niejednoznaczne dopasowanie panelu, zmianę ekranu, cooldown, walidację akcji i pomijanie tej samej obsłużonej treści.
+Na Ubuntu 2026-10-12 przeszło 138 testów Python oraz test protokołu klawiszy w Rust. Testy integracyjne uruchamiają własne terminale i sprawdzają rzeczywiste bajty: wybór „YAML” wysyła Down + Enter, a `shift+left,enter` wysyła `ESC[1;2D` + Enter. Wrapper renderuje ekran, przekazuje wejście i usuwa snapshot po wyjściu lub SIGTERM. Testy obejmują brak kontekstu, ponowne użycie PID, niezgodne PTY, niejednoznaczne dopasowanie panelu, zmianę ekranu, cooldown, walidację akcji i pomijanie tej samej obsłużonej treści.
 
 Oba helpery Rust/C zweryfikowano dodatkowo na osobnych PTY z dziewięcioma kombinacjami klawiszy. Nieprawidłowa sekwencja `down,unknown` nie wysłała żadnego klawisza. Sprawdzono odczyt wskazanej karty GNOME oraz rzeczywiste wywołanie SubLLM na syntetycznym pytaniu — dla celu „Choose YAML” zwrócił akcję wyboru „YAML”. Te sprawdzenia nie sterowały istniejącymi sesjami Claude/Codex.
 
@@ -118,7 +118,7 @@ coterminal run --subllm --goal "Używaj YAML i istniejących testów" --interval
 
 Model dostaje bieżący ekran, pytanie, opcje i cel. Zwraca walidowany JSON akcji `reply`, `select`, `keys` lub `noop`. Błędna odpowiedź modelu kończy się pominięciem akcji. Ogólne `continue`/`kontynuuj` nie jest akceptowane jako odpowiedź modelu na pytanie. Przy menu model musi wybrać opcję lub klawisze. Dialog zgody wymaga jawnej odpowiedzi użytkownika albo skonfigurowanej reguły.
 
-Pętla ponownie sprawdza ekran i stan procesu przed wysłaniem. Pomija brak kontekstu, wyczerpaną kwotę, zajętą sesję, zmianę pytania oraz już obsłużony niezmieniony ekran. Zachowuje cooldown i blacklistę. Zapamiętanie obsłużonego ekranu działa w czasie życia danej pętli. `continue` z konfiguracji trafia tylko do rozpoznanego pustego promptu. Plan, wynik i powód pominięcia są zapisywane jako zdarzenia.
+Pętla ponownie sprawdza ekran i stan procesu przed wysłaniem. Pomija brak kontekstu, wyczerpaną kwotę, zajętą sesję, zmianę pytania oraz już obsłużony niezmieniony ekran. Komunikaty „Individual quota reached”, „You've hit your limit”, „quota exhausted”, „quota exceeded” oraz „Too many requests” są pomijane przed wywołaniem SubLLM. Zachowuje cooldown i blacklistę. Zapamiętanie obsłużonego ekranu działa w czasie życia danej pętli. `continue` z konfiguracji trafia tylko do rozpoznanego pustego promptu. Plan, wynik i powód pominięcia są zapisywane jako zdarzenia.
 
 `interact` zwraca 0 po udanej akcji/symulacji, 2 dla `noop`, 1 przy braku kontekstu lub błędzie. `wrap`, `context` i `interact` nie uruchamiają demona. `make stop` i `coterminal stop` nadal zatrzymują watcher i jego usługi.
 
