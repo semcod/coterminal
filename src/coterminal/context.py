@@ -57,8 +57,9 @@ def find_tmux_pane(pid: int, pts_dev: str | None) -> tuple[list[str], str] | Non
         for line in result.stdout.splitlines():
             parts = line.split()
             if len(parts) == 3 and (
-                (pts_dev and parts[2] == pts_dev)
-                or (parts[1].isdigit() and int(parts[1]) in ancestors)
+                (parts[2] == pts_dev)
+                if pts_dev
+                else (parts[1].isdigit() and int(parts[1]) in ancestors)
             ):
                 matches.append(parts[0])
         return (command, matches[0]) if len(matches) == 1 else None

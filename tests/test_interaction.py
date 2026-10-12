@@ -227,11 +227,23 @@ def test_tmux_ambiguous_pane_is_rejected(monkeypatch):
     assert find_tmux_pane(session().pid, session().pts_dev) is None
 
 
+def test_nested_pty_does_not_target_ancestors_tmux_pane(monkeypatch):
+    monkeypatch.setattr("coterminal.context.shutil.which", lambda _: "/usr/bin/tmux")
+    monkeypatch.setattr("coterminal.context.get_ancestors", lambda *a, **kw: [100])
+    monkeypatch.setattr(
+        "coterminal.context.subprocess.run",
+        lambda *a, **kw: SimpleNamespace(returncode=0, stdout="%1 100 /dev/pts/outer"),
+    )
+    assert find_tmux_pane(session().pid, "/dev/pts/inner") is None
+
+
 def test_wrapper_is_not_a_second_agent_session():
     wrapped = session()
     wrapped.cmdline = "/usr/bin/python3 -m coterminal wrap -- codex"
     assert TerminalScanner._is_context_wrapper(wrapped)
-    wrapped.cmdline = "/usr/bin/python3 /usr/local/bin/coterminal --config config.yaml wrap -- claude"
+    wrapped.cmdline = (
+        "/usr/bin/python3 /usr/local/bin/coterminal --config config.yaml wrap -- claude"
+    )
     assert TerminalScanner._is_context_wrapper(wrapped)
     wrapped.cmdline = "codex --cwd /home/tom/github/semcod/coterminal"
     assert not TerminalScanner._is_context_wrapper(wrapped)
