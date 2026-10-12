@@ -107,6 +107,8 @@ def test_orchestrator_loop_with_cooldown(monkeypatch, tmp_path):
         ),
     ]
     monkeypatch.setattr(loop.scanner, "scan_sessions", lambda: list(mock_sessions))
+    from coterminal.context import TerminalContext
+    monkeypatch.setattr(loop.context_reader, "read", lambda _: TerminalContext(">", "fixture", 0))
 
     # First run will process waiting sessions and write events
     res1 = loop.run_once()

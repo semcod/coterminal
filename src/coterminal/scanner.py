@@ -126,6 +126,14 @@ class TerminalScanner:
         self.resolve_windows = resolve_windows
         self._prev_cpu_ticks: Dict[int, Tuple[float, int]] = {}
 
+    @staticmethod
+    def _is_context_wrapper(session: TerminalSession) -> bool:
+        args = session.cmdline.split()
+        for index, arg in enumerate(args[:4]):
+            if Path(arg).name in {"coterminal", "terminal-reply-agent"}:
+                return "wrap" in args[index + 1:]
+        return False
+
     def _build_process_tree(self) -> Tuple[Dict[int, List[int]], Dict[int, Tuple[str, str]]]:
         """Build PPID -> children map and PID -> (comm, state) lookup."""
         ppid_map: Dict[int, List[int]] = {}
@@ -258,6 +266,8 @@ class TerminalScanner:
                             terminal_app=item.get("terminal_app"),
                             tab_index=item.get("tab_index"),
                         )
+                        if self._is_context_wrapper(sess):
+                            continue
                         if self.resolve_windows:
                             self._enrich_window_info(sess)
                         elif sess.is_waiting and "codex" in sess.name.lower():
@@ -277,7 +287,7 @@ class TerminalScanner:
 
         for stat_path in glob.glob("/proc/[0-9]*/stat"):
             session = self._inspect_pid(stat_path, ppid_map, info_map)
-            if session:
+            if session and not self._is_context_wrapper(session):
                 sessions.append(session)
         # Sort by PID
         sessions.sort(key=lambda s: s.pid)
