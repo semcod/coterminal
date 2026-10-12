@@ -144,6 +144,7 @@ def test_injector_ydotool_socket_and_wtype_fallback(monkeypatch):
     assert sock is None or isinstance(sock, str)
 
     injector._wtype_supported = True
+    monkeypatch.setattr("shutil.which", lambda command: "/usr/bin/wtype")
     monkeypatch.setattr(
         "subprocess.run",
         lambda *args, **kwargs: type("CompletedProcess", (), {"returncode": 1, "stderr": "Compositor does not support the virtual keyboard protocol", "stdout": ""})(),
@@ -411,6 +412,8 @@ def test_direct_pty_real_keys_and_enter_submission():
     try:
         # 1. Test text injection with Carriage Return Enter
         res = subprocess.run([bin_path, slave_name, "test_cmd"], capture_output=True, timeout=2.0)
+        if res.returncode == 3 and b"TIOCSTI error" in res.stderr and b"Input/output error" in res.stderr:
+            pytest.skip("kernel blocks TIOCSTI injection for unprivileged processes")
         assert res.returncode == 0
         r, _, _ = select.select([master], [], [], 0.5)
         assert master in r
