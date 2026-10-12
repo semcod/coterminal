@@ -79,6 +79,7 @@ make restart     # Restart demona
 make stop        # Zatrzymanie wszystkich demonów coterminal oraz usług i timerów systemd na PC
 make down        # Alias make stop
 make test        # Uruchomienie pełnego zestawu testów jednostkowych i integracyjnych
+make verify      # Testy Python, protokół Rust i kompilacja C; niezależne kontrole uruchamia równolegle
 make replay      # Odtworzenie stanu z dziennika CQRS+ES
 make stats       # Podsumowanie i metryki zdarzeń
 ```

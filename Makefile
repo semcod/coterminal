@@ -9,9 +9,12 @@ LOG_FILE ?= .coterminal.log
 INTERVAL ?= 180
 COOLDOWN ?= 300
 EXTRA_ARGS ?= --subllm
+PYTHON ?= python3
+CC ?= gcc
 
 .PHONY: help up start down stop restart status run once dry-run list scan \
-        events log logs replay stats test install clean service-install
+        events log logs replay stats test verify verify-python verify-native \
+        verify-rust verify-c install clean service-install
 
 # ── Domyślna pomoc ─────────────────────────────────────────
 help:
@@ -41,6 +44,7 @@ help:
 	@echo "  Instalacja i testy:"
 	@echo "    make install         zainstaluj paczkę w trybie editable (pip install -e .)"
 	@echo "    make test            uruchom testy jednostkowe (pytest)"
+	@echo "    make verify          uruchom testy Python, Rust i sprawdź kompilację C"
 	@echo "    make service-install zainstaluj i aktywuj usługę systemd --user"
 	@echo "    make clean           usuń pliki tymczasowe, cache i pid"
 	@echo ""
@@ -133,7 +137,22 @@ install: build-inject
 	pip install -e .
 
 test:
-	pytest -v
+	$(PYTHON) -m pytest -q
+
+verify:
+	$(MAKE) --no-print-directory -j3 verify-python verify-rust verify-c PYTHON="$(PYTHON)" CC="$(CC)"
+
+verify-python:
+	$(PYTHON) -m pytest -q
+
+verify-native:
+	$(MAKE) --no-print-directory -j2 verify-rust verify-c
+
+verify-rust:
+	cargo test --manifest-path crates/coterminal-rs/Cargo.toml --bin coterminal-inject
+
+verify-c:
+	$(CC) -Wall -Wextra -Werror -O2 -fsyntax-only src/coterminal_inject.c
 
 clean:
 	rm -rf __pycache__ src/coterminal/__pycache__ tests/__pycache__
