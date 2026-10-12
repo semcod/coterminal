@@ -2,7 +2,9 @@
 
 Demon i narzędzie CLI do automatyzacji pracy z sesjami LLM IDE (`codex`, `agy`, `claude` itp.) w terminalach systemu Ubuntu (GNOME Terminal, PyCharm, xterm, TTY/pts) oparte o architekturę **CQRS + Event Sourcing (ES)**.
 
-Pakiet cyklicznie (domyślnie co 3 minuty / 180 s) skanuje aktywne sesje, weryfikuje ich rzeczywisty stan bezczynności i automatycznie wpisuje odpowiedź/polecenie wznowienia (`kontynuuj`, `continue` lub dynamiczne odpowiedzi z SubLLM Gemini). Wszystkie zdarzenia zapisywane są w append-only dzienniku zdarzeń ES, skąd stan systemu może być w dowolnym momencie odtworzony (projekcja read-model).
+Pakiet cyklicznie (domyślnie co 3 minuty / 180 s) skanuje aktywne sesje, sprawdza ich bezczynność i odczytuje ekran terminala. Na podstawie widocznego pytania wybiera odpowiedź tekstową, opcję menu lub sekwencję klawiszy. Zdarzenia trafiają do dziennika ES. Brak odczytu ekranu, zmiana pytania podczas planowania lub nierozpoznane menu powodują pominięcie akcji.
+
+Instrukcja uruchomienia, reguły odpowiedzi i ograniczenia: [Interakcje z terminalem](docs/information/terminal-interactions.md).
 
 ---
 
@@ -40,12 +42,14 @@ Na bazie tych logów odtwarzany jest model projekcji stanu (`coterminal replay`,
   - Wykrywa wątki w stanie `R` (Running), aktywny streaming markdown w SQLite Codexa oraz spinnery Braille'a w tytule okna.
   - Sesje wykonujące zadanie są oznaczane jako `BUSY (<powód>)` i bezpiecznie pomijane.
 - **Nawigacja po listach wyboru (Selectlist) i sterowanie kursorami**:
-  - Pełne wsparcie dla kodów ANSI VT100: kursor w górę (`\x1b[A`), w dół (`\x1b[B`), w lewo (`\x1b[C`), w prawo (`\x1b[D`), spacja (` `) oraz Enter (`\r`).
+  - Kursor w górę (`\x1b[A`), w dół (`\x1b[B`), w prawo (`\x1b[C`), w lewo (`\x1b[D`), spacja i Enter.
+  - Kombinacje `shift+left`, `ctrl+right`, `alt+left`, `ctrl+shift+left`, `shift+tab` oraz Home/End, PageUp/PageDown, Insert/Delete z modyfikatorami.
   - Dedykowane komendy CLI: `coterminal select` oraz `coterminal key`.
-- **Przełączanie tabów zamiast otwierania nowych okien**:
-  - Integracja z D-Bus GTK Actions dla GNOME Terminal (`org.gnome.Terminal.window.active-tab`) pozwala na przełączanie kart bez uruchamiania nowych okien i bez wywoływania `gtk-launch`.
+- **Odczyt konkretnej sesji**:
+  - `coterminal wrap -- codex` / `coterminal wrap -- claude` zapisuje renderowany ekran powiązany z PID, czasem uruchomienia procesu i jego PTY.
+  - Sesje tmux są odczytywane i sterowane przez jednoznacznie dopasowany panel. Kartę GNOME można wskazać jej dokładnym tytułem.
 - **Inteligentne generowanie odpowiedzi (SubLLM)**:
-  - Flaga `--subllm` generuje kontekstowe instrukcje w języku polskim za pośrednictwem Gemini / subactor.
+  - Flaga `--subllm` przekazuje modelowi faktyczne pytanie, widoczne opcje i cel z `--goal`. Odpowiedź jest walidowana jako akcja `reply`, `select`, `keys` albo `noop`.
 - **Dziennik zdarzeń i odtwarzanie ES**:
   - `coterminal events` / `coterminal log`: przeglądanie zarejestrowanych zdarzeń.
   - `coterminal replay`: odtwarzanie stanu z logów zdarzeń (read-model).
@@ -145,6 +149,8 @@ coterminal key --pid 542885 --name enter
 coterminal key --pid 542885 --name down --repeat 3
 coterminal key --pid 542885 --name space
 coterminal key --pid 542885 --name esc
+coterminal key --pid 542885 --name shift+left
+coterminal key --pid 542885 --name ctrl+shift+left --repeat 3
 ```
 
 ### 7. Przeglądanie dziennika zdarzeń (Event Sourcing)
@@ -162,6 +168,24 @@ coterminal replay --uri proc://542885/pts/24
 ```bash
 coterminal stats
 ```
+
+### 10. Odpowiedź na aktualne pytanie lub wybór opcji
+
+Uruchom narzędzie przez wrapper, a w drugim terminalu odczytaj PID z `coterminal list`:
+
+```bash
+coterminal wrap -- codex
+# Alternatywnie: coterminal wrap -- claude
+
+coterminal context --pid 542885
+coterminal interact --pid 542885 --choice "YAML" --dry-run
+coterminal interact --pid 542885 --choice "YAML"
+coterminal interact --pid 542885 --answer "Użyj istniejących testów"
+coterminal interact --pid 542885 --keys "shift+left,enter"
+coterminal interact --pid 542885 --subllm --goal "Zapisz wynik w YAML" --dry-run
+```
+
+Automatyczna odpowiedź wymaga skonfigurowanego SubLLM lub pasującej reguły `interaction_rules`. `continue` jest dopuszczone wyłącznie przy rozpoznanym pustym promptcie. Ekran z wyczerpaną kwotą jest pomijany. Uruchomienie `wrap`, `context` lub `interact` nie uruchamia demona.
 
 ---
 
