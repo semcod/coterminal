@@ -3,19 +3,19 @@
   "schema": "wellmanifest.docs/document/v1",
   "id": "terminal-interactions",
   "kind": "information",
-  "version": 1,
+  "version": 2,
   "title": "Odpowiedzi na pytania i sterowanie menu Claude/Codex",
   "status": "implemented",
   "owner": "semcod/coterminal",
   "created": "2026-10-12",
   "updated": "2026-10-12",
   "review_after": "2027-01-12",
-  "source_revision": "2dafac3aa349bffc6cb7b55a9f82dd374b5c3ab5",
+  "source_revision": "b6221b66481c01b88b5c5fe518e2a8a37a16af0e",
   "affected_repositories": ["semcod/coterminal"],
   "evidence": [
-    "repo://semcod/coterminal/tests/test_interaction.py#2dafac3aa349bffc6cb7b55a9f82dd374b5c3ab5",
-    "repo://semcod/coterminal/tests/test_scanner.py#2dafac3aa349bffc6cb7b55a9f82dd374b5c3ab5",
-    "repo://semcod/coterminal/crates/coterminal-rs/src/bin/inject.rs#2dafac3aa349bffc6cb7b55a9f82dd374b5c3ab5"
+    "repo://semcod/coterminal/tests/test_interaction.py#b6221b66481c01b88b5c5fe518e2a8a37a16af0e",
+    "repo://semcod/coterminal/tests/test_scanner.py#b6221b66481c01b88b5c5fe518e2a8a37a16af0e",
+    "repo://semcod/coterminal/crates/coterminal-rs/src/bin/inject.rs#b6221b66481c01b88b5c5fe518e2a8a37a16af0e"
   ]
 }
 ---
@@ -35,7 +35,7 @@ Komendy `wrap`, `context`, `interact`, `key` oraz pętla `once`/`run`; transport
 <!-- docs:section evidence -->
 ## Evidence
 
-Na Ubuntu 2026-10-12 przeszło 121 testów Python oraz test protokołu klawiszy w Rust. Testy integracyjne uruchamiają własne terminale i sprawdzają rzeczywiste bajty: wybór „YAML” wysyła Down + Enter, a `shift+left,enter` wysyła `ESC[1;2D` + Enter. Wrapper renderuje ekran, przekazuje wejście i usuwa snapshot po wyjściu lub SIGTERM. Testy obejmują brak kontekstu, ponowne użycie PID, niezgodne PTY, niejednoznaczne dopasowanie panelu, zmianę ekranu, cooldown, walidację akcji i pomijanie tej samej obsłużonej treści.
+Na Ubuntu 2026-10-12 przeszło 122 testy Python oraz test protokołu klawiszy w Rust. Testy integracyjne uruchamiają własne terminale i sprawdzają rzeczywiste bajty: wybór „YAML” wysyła Down + Enter, a `shift+left,enter` wysyła `ESC[1;2D` + Enter. Wrapper renderuje ekran, przekazuje wejście i usuwa snapshot po wyjściu lub SIGTERM. Testy obejmują brak kontekstu, ponowne użycie PID, niezgodne PTY, niejednoznaczne dopasowanie panelu, zmianę ekranu, cooldown, walidację akcji i pomijanie tej samej obsłużonej treści.
 
 Oba helpery Rust/C zweryfikowano dodatkowo na osobnych PTY z dziewięcioma kombinacjami klawiszy. Nieprawidłowa sekwencja `down,unknown` nie wysłała żadnego klawisza. Sprawdzono odczyt wskazanej karty GNOME oraz rzeczywiste wywołanie SubLLM na syntetycznym pytaniu — dla celu „Choose YAML” zwrócił akcję wyboru „YAML”. Te sprawdzenia nie sterowały istniejącymi sesjami Claude/Codex.
 
@@ -61,7 +61,7 @@ coterminal context --pid 542885
 
 `context` wypisuje JSON z ekranem, pytaniem, opcjami i indeksem zaznaczenia (od zera). Wrapper zapisuje prywatny render ekranu w `$XDG_STATE_HOME/coterminal/screens` lub `~/.local/state/coterminal/screens`, wiążąc go z PID, czasem startu procesu i PTY. Czytelnik obsługuje także potomków wrappera współdzielących ten PTY. Nie czyta wejścia z `/dev/pts`.
 
-Istniejąca sesja tmux jest dopasowywana przez PTY lub przodka procesu i socket z jej środowiska. `send-keys` trafia do tego panelu. Dla istniejącej karty GNOME można podać unikalny, dokładny tytuł:
+Istniejąca sesja tmux jest dopasowywana przez dokładny PTY i socket z jej środowiska. Dopasowanie przodka procesu jest stosowane tylko bez dostępnej nazwy PTY; zagnieżdżony terminal nie kieruje wejścia do panelu rodzica. `send-keys` trafia do tego panelu. Dla istniejącej karty GNOME można podać unikalny, dokładny tytuł:
 
 ```bash
 coterminal context --pid 542885 --terminal-title "Mój projekt"
