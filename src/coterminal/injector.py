@@ -9,9 +9,9 @@ import time
 from pathlib import Path
 from typing import List, Optional
 
+from coterminal.context import find_tmux_pane
+from coterminal.keyboard import parse_key
 from coterminal.windows import get_proc_pts
-from coterminal.tabs import switch_terminal_tab
-
 
 KEY_MAP_XDOTOOL = {
     "up": "Up",
@@ -76,7 +76,14 @@ class TerminalInjector:
             shutil.which("coterminal-inject"),
             "/usr/local/bin/coterminal-inject",
             str(Path(__file__).resolve().parent.parent.parent / "bin" / "coterminal-inject"),
-            str(Path(__file__).resolve().parent.parent.parent / "crates" / "coterminal-rs" / "target" / "release" / "coterminal-inject"),
+            str(
+                Path(__file__).resolve().parent.parent.parent
+                / "crates"
+                / "coterminal-rs"
+                / "target"
+                / "release"
+                / "coterminal-inject"
+            ),
         ]
         for candidate in candidates:
             if candidate and os.path.isfile(candidate) and os.access(candidate, os.X_OK):
@@ -96,6 +103,11 @@ class TerminalInjector:
         Inject text or key events directly into the pseudo-terminal input queue via TIOCSTI.
         This writes strictly to the target PTS and never affects the user's active window.
         """
+        if not 1 <= repeat <= 256:
+            raise ValueError("repeat must be between 1 and 256")
+        sequences = (
+            [parse_key(key).data] * repeat if key else [parse_key(k).data for k in keys or []]
+        )
         if not pts_dev or not os.path.exists(pts_dev):
             return False
 
@@ -103,12 +115,8 @@ class TerminalInjector:
         cmd = []
         if bin_path:
             cmd = [bin_path, pts_dev]
-            if key:
-                cmd.extend(["--key", key])
-                if repeat > 1:
-                    cmd.extend(["--repeat", str(repeat)])
-            elif keys:
-                cmd.extend(["--keys", ",".join(keys)])
+            if sequences:
+                cmd.extend(["--raw", b"".join(sequences).decode("ascii")])
             elif text is not None:
                 if no_enter:
                     cmd.append("--no-enter")
@@ -130,18 +138,11 @@ class TerminalInjector:
         try:
             import fcntl
             import termios
+
             fd = os.open(pts_dev, os.O_WRONLY)
             try:
-                if key:
-                    seq = KEY_MAP_BYTES.get(key.lower(), b"")
-                    for _ in range(repeat):
-                        for b in seq:
-                            fcntl.ioctl(fd, termios.TIOCSTI, bytes([b]))
-                        time.sleep(0.02)
-                    return True
-                elif keys:
-                    for k in keys:
-                        seq = KEY_MAP_BYTES.get(k.lower(), b"")
+                if sequences:
+                    for seq in sequences:
                         for b in seq:
                             fcntl.ioctl(fd, termios.TIOCSTI, bytes([b]))
                         time.sleep(0.025)
@@ -173,6 +174,39 @@ class TerminalInjector:
 
         return False
 
+    @staticmethod
+    def _inject_via_tmux(session_pid, pts_dev, *, text=None, keys=None, no_enter=False):
+        pane = find_tmux_pane(session_pid, pts_dev)
+        if not pane:
+            return None
+        command, pane_id = pane
+        try:
+            if text is not None:
+                subprocess.run(
+                    [*command, "send-keys", "-t", pane_id, "-l", "--", text],
+                    check=True,
+                    capture_output=True,
+                    timeout=3,
+                )
+                if not no_enter:
+                    subprocess.run(
+                        [*command, "send-keys", "-t", pane_id, "Enter"],
+                        check=True,
+                        capture_output=True,
+                        timeout=3,
+                    )
+            elif keys:
+                data = b"".join(parse_key(key).data for key in keys)
+                subprocess.run(
+                    [*command, "send-keys", "-t", pane_id, "-H", *[f"{byte:02x}" for byte in data]],
+                    check=True,
+                    capture_output=True,
+                    timeout=3,
+                )
+            return True
+        except (OSError, subprocess.SubprocessError):
+            return False
+
     def inject_reply(
         self,
         session_pid: int,
@@ -186,14 +220,17 @@ class TerminalInjector:
     ) -> bool:
         """Inject a full reply or prompt command into the session."""
         if dry_run:
-            print(f"[DRY RUN] Would inject reply to PID {session_pid} (pts={pts_dev}, win={window_id}, app={app}): {text!r}")
+            print(
+                f"[DRY RUN] Would inject reply to PID {session_pid} (pts={pts_dev}, win={window_id}, app={app}): {text!r}"
+            )
             return True
 
         if not pts_dev:
             pts_dev = get_proc_pts(session_pid)
 
-        # Step 1: Switch tab in tabbed terminal emulators
-        switch_terminal_tab(session_pid, pts_dev=pts_dev, app=app)
+        tmux_result = self._inject_via_tmux(session_pid, pts_dev, text=text, no_enter=no_enter)
+        if tmux_result is not None:
+            return tmux_result
 
         # Step 2: PRIMARY METHOD - Direct PTY injection via TIOCSTI
         if pts_dev and os.path.exists(pts_dev):
@@ -203,11 +240,6 @@ class TerminalInjector:
         # Step 3: Targeted X11 window typing with strict --window target
         if window_id and shutil.which("xdotool"):
             if self._inject_via_xdotool(window_id, text, display=display, no_enter=no_enter):
-                return True
-
-        # Step 4: Wayland wtype fallback
-        if self._wtype_supported is True and shutil.which("wtype"):
-            if self._inject_via_wtype(text, no_enter=no_enter):
                 return True
 
         return False
@@ -223,7 +255,10 @@ class TerminalInjector:
         app: Optional[str] = None,
         dry_run: bool = False,
     ) -> bool:
-        """Inject a navigation key (up, down, left, right, enter, space, tab, esc)."""
+        """Inject a validated key, including Shift/Ctrl/Alt navigation."""
+        key_name = parse_key(key_name).name
+        if not isinstance(repeat, int) or not 1 <= repeat <= 256:
+            raise ValueError("repeat must be between 1 and 256")
         if dry_run:
             print(f"[DRY RUN] Would inject key '{key_name}' (x{repeat}) to PID {session_pid}")
             return True
@@ -231,7 +266,9 @@ class TerminalInjector:
         if not pts_dev:
             pts_dev = get_proc_pts(session_pid)
 
-        switch_terminal_tab(session_pid, pts_dev=pts_dev, app=app)
+        tmux_result = self._inject_via_tmux(session_pid, pts_dev, keys=[key_name] * repeat)
+        if tmux_result is not None:
+            return tmux_result
 
         if pts_dev and os.path.exists(pts_dev):
             if self._inject_via_direct_pty(pts_dev, key=key_name, repeat=repeat):
@@ -239,10 +276,6 @@ class TerminalInjector:
 
         if window_id and shutil.which("xdotool"):
             if self._inject_keys_via_xdotool(window_id, [key_name] * repeat, display=display):
-                return True
-
-        if self._wtype_supported is True and shutil.which("wtype"):
-            if self._inject_keys_via_wtype([key_name] * repeat):
                 return True
 
         return False
@@ -262,7 +295,9 @@ class TerminalInjector:
         Navigate an interactive select list using cursor keys and optionally confirm.
         Example: moves=['down', 'down'], confirm=True sends Down, Down, Enter.
         """
-        keys_to_send = list(moves)
+        keys_to_send = [parse_key(key).name for key in moves]
+        if len(keys_to_send) > 256:
+            raise ValueError("A sequence may contain at most 256 keys")
         if confirm:
             keys_to_send.append("enter")
 
@@ -273,7 +308,11 @@ class TerminalInjector:
         if not pts_dev:
             pts_dev = get_proc_pts(session_pid)
 
-        switch_terminal_tab(session_pid, pts_dev=pts_dev, app=app)
+        if not keys_to_send:
+            return True
+        tmux_result = self._inject_via_tmux(session_pid, pts_dev, keys=keys_to_send)
+        if tmux_result is not None:
+            return tmux_result
 
         if pts_dev and os.path.exists(pts_dev):
             if self._inject_via_direct_pty(pts_dev, keys=keys_to_send):
@@ -281,10 +320,6 @@ class TerminalInjector:
 
         if window_id and shutil.which("xdotool"):
             if self._inject_keys_via_xdotool(window_id, keys_to_send, display=display):
-                return True
-
-        if self._wtype_supported is True and shutil.which("wtype"):
-            if self._inject_keys_via_wtype(keys_to_send):
                 return True
 
         return False
@@ -336,7 +371,7 @@ class TerminalInjector:
                 sub_env["DISPLAY"] = display
 
             for k in keys:
-                xk = KEY_MAP_XDOTOOL.get(k.lower(), k)
+                xk = parse_key(k).x_name
                 subprocess.run(
                     ["xdotool", "key", "--window", str(window_id), xk],
                     check=True,
@@ -362,7 +397,8 @@ class TerminalInjector:
                 timeout=5.0,
             )
             if res.returncode != 0:
-                if "does not support the virtual keyboard protocol" in res.stderr:
+                stderr = (res.stderr or "").casefold()
+                if "not support" in stderr and "virtual keyboard protocol" in stderr:
                     self._wtype_supported = False
                 return False
 
