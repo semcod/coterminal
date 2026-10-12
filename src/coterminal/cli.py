@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import sys
 from pathlib import Path
+from typing import Optional, Dict, Any
 
 # Ensure src/ is on sys.path when executed directly
 _src_dir = Path(__file__).resolve().parent.parent
@@ -17,6 +19,16 @@ from coterminal.scanner import TerminalScanner
 from coterminal.injector import TerminalInjector
 from coterminal.orchestrator import ReplyAgentLoop
 from coterminal.events import Event, EventStore, make_proc_uri
+from coterminal.daemon import find_running_daemons, stop_all
+
+
+def find_running_daemon() -> Optional[Dict[str, Any]]:
+    """Return the first real watcher, excluding shells and unrelated processes."""
+    daemons = find_running_daemons()
+    if daemons:
+        daemon = daemons[0]
+        return {"pid": daemon.pid, "cmdline": " ".join(daemon.argv), "source": "/proc"}
+    return None
 
 
 def print_sessions_table(sessions):
@@ -102,6 +114,13 @@ def main() -> int:
     run_parser.add_argument("--dry-run", action="store_true", help="Simulate without typing")
     run_parser.add_argument("--subllm", action="store_true", help="Use SubLLM (Gemini) to generate replies")
 
+    # Command: stop / down
+    stop_parser = subparsers.add_parser(
+        "stop", aliases=["down"], help="Stop all coterminal daemons and systemd units on this host"
+    )
+    stop_parser.add_argument("--pid-file", type=Path, default=None, help="Additional PID file to clean up")
+    stop_parser.add_argument("--timeout", type=float, default=3, help="Seconds before forcing daemon exit (default: 3)")
+
     # Command: send
     send_parser = subparsers.add_parser("send", help="Send manual reply to a specific session")
     send_parser.add_argument("--pid", type=int, required=True, help="Process ID of the agent session")
@@ -150,6 +169,14 @@ def main() -> int:
     # Command: service
     subparsers.add_parser("service", help="Print systemd user service unit configuration")
 
+    # Command: status
+    status_parser = subparsers.add_parser(
+        "status", help="Show daemon runtime status and active sessions summary"
+    )
+    status_parser.add_argument(
+        "--table", "-v", action="store_true", help="Print full table of active sessions"
+    )
+
     # Default top-level arguments for backwards compatibility
     parser.add_argument("--interval", type=int, default=None, help="Check interval in seconds")
     parser.add_argument("--reply", type=str, default=None, help="Text message/prompt to reply with")
@@ -158,6 +185,11 @@ def main() -> int:
     parser.add_argument("--subllm", action="store_true", help="Use SubLLM (Gemini) to generate replies")
 
     args = parser.parse_args()
+
+    if args.command in ("stop", "down"):
+        if not math.isfinite(args.timeout) or args.timeout < 0:
+            parser.error("--timeout must be a finite non-negative number")
+        return stop_all(pid_file=args.pid_file, timeout=args.timeout)
 
     config = AgentConfig.load(args.config)
     if getattr(args, "interval", None) is not None:
@@ -330,6 +362,32 @@ RestartSec=10
 [Install]
 WantedBy=default.target
 """)
+        return 0
+    elif args.command == "status":
+        daemon = find_running_daemon()
+        if daemon:
+            print(f"● coterminal daemon is RUNNING (PID: {daemon['pid']})")
+            print(f"  Command: {daemon['cmdline']}")
+        else:
+            print("○ coterminal daemon is STOPPED")
+
+        print(f"  Event store: {store.events_path}")
+
+        scanner = TerminalScanner()
+        sessions = scanner.scan_sessions()
+        waiting_count = sum(1 for s in sessions if s.is_waiting)
+        busy_count = len(sessions) - waiting_count
+
+        print("\nActive Sessions Summary:")
+        print(f"  Total sessions:    {len(sessions)}")
+        print(f"  Waiting for input: {waiting_count}")
+        print(f"  Busy (working):    {busy_count}")
+
+        if getattr(args, "table", False):
+            print("\nCurrent terminal agent sessions:")
+            print_sessions_table(sessions)
+        else:
+            print("\nRun 'coterminal list' or 'coterminal status -v' to view the full session table.")
         return 0
 
     # Default action if no subcommand is given

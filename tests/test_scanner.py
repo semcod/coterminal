@@ -586,6 +586,35 @@ def test_cli_stats_emit_and_service(tmp_path, monkeypatch, capsys):
     assert "coterminal.service" in captured.out
 
 
+def test_cli_status_and_daemon_detection(tmp_path, monkeypatch, capsys):
+    from coterminal import cli
+
+    # 1. Test when daemon is running (mocked find_running_daemon)
+    monkeypatch.setattr(
+        cli,
+        "find_running_daemon",
+        lambda: {"pid": 12345, "cmdline": "coterminal run", "source": "/proc"},
+    )
+    monkeypatch.setattr("sys.argv", ["coterminal", "status"])
+    assert cli.main() == 0
+    captured = capsys.readouterr().out
+    assert "coterminal daemon is RUNNING (PID: 12345)" in captured
+    assert "Active Sessions Summary:" in captured
+
+    # 2. Test status with --table
+    monkeypatch.setattr("sys.argv", ["coterminal", "status", "--table"])
+    assert cli.main() == 0
+    captured_table = capsys.readouterr().out
+    assert "Current terminal agent sessions:" in captured_table
+
+    # 3. Test when daemon is stopped
+    monkeypatch.setattr(cli, "find_running_daemon", lambda: None)
+    monkeypatch.setattr("sys.argv", ["coterminal", "status"])
+    assert cli.main() == 0
+    captured_stopped = capsys.readouterr().out
+    assert "coterminal daemon is STOPPED" in captured_stopped
+
+
 def test_cli_send_no_enter(tmp_path, monkeypatch):
     from coterminal import cli
 

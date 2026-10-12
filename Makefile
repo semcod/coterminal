@@ -21,8 +21,8 @@ help:
 	@echo "  Zarządzanie demonem:"
 	@echo "    make up              uruchom demona w tle (.coterminal.pid)"
 	@echo "    make start           alias dla 'make up'"
-	@echo "    make down            zatrzymaj demona w tle"
-	@echo "    make stop            alias dla 'make down'"
+	@echo "    make down            zatrzymaj wszystkie demony i usługi coterminal na PC"
+	@echo "    make stop            alias dla 'make down' (także systemd i timery)"
 	@echo "    make restart         zrestartuj demona"
 	@echo "    make status          status demona i lista aktywnych sesji"
 	@echo "    make logs            śledź logi demona (tail -f $(LOG_FILE))"
@@ -65,38 +65,16 @@ up:
 start: up
 
 down:
-	@if [ -f $(PID_FILE) ]; then \
-		PID=$$(cat $(PID_FILE)); \
-		if kill -0 $$PID 2>/dev/null; then \
-			echo "Stopping coterminal daemon (PID: $$PID)..."; \
-			kill $$PID 2>/dev/null || true; \
-			sleep 1; \
-			if kill -0 $$PID 2>/dev/null; then \
-				kill -9 $$PID 2>/dev/null || true; \
-			fi; \
-			echo "coterminal stopped."; \
-		else \
-			echo "Process $$PID was not running."; \
-		fi; \
-		rm -f $(PID_FILE); \
-	else \
-		pkill -f "coterminal.*run" 2>/dev/null && echo "Killed running coterminal processes." || echo "coterminal is not running."; \
-	fi
+	@coterminal stop --pid-file "$(PID_FILE)"
 
 stop: down
 
-restart: down up
+restart:
+	@$(MAKE) down
+	@$(MAKE) up
 
 status:
-	@if [ -f $(PID_FILE) ] && kill -0 $$(cat $(PID_FILE)) 2>/dev/null; then \
-		echo "● coterminal daemon is RUNNING (PID: $$(cat $(PID_FILE)))"; \
-		echo "  Log: $(LOG_FILE)"; \
-	else \
-		echo "○ coterminal daemon is STOPPED"; \
-	fi
-	@echo ""
-	@echo "Current terminal agent sessions:"
-	@coterminal list
+	@coterminal status --table
 
 logs:
 	@if [ -f $(LOG_FILE) ]; then \

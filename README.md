@@ -72,11 +72,32 @@ make up          # Uruchomienie demona w tle (zapisuje .coterminal.pid i loguje 
 make status      # Status demona i tabela aktualnych sesji z wykrywaniem stanu WAITING / BUSY
 make logs        # Śledzenie logów demona w czasie rzeczywistym
 make restart     # Restart demona
-make down        # Bezpieczne zatrzymanie demona
+make stop        # Zatrzymanie wszystkich demonów coterminal oraz usług i timerów systemd na PC
+make down        # Alias make stop
 make test        # Uruchomienie pełnego zestawu testów jednostkowych i integracyjnych
 make replay      # Odtworzenie stanu z dziennika CQRS+ES
 make stats       # Podsumowanie i metryki zdarzeń
 ```
+
+To samo zatrzymanie działa z dowolnego katalogu:
+
+```bash
+coterminal stop
+```
+
+Polecenie zatrzymuje usługi systemd użytkownika i systemowe, w tym powiązane
+timery, sockety i jednostki path, a następnie wszystkie procesy demona
+(`coterminal run`, `coterminal daemon`, `python -m coterminal` i starszy
+`terminal-reply-agent`). Nie wymaga pliku PID. Najpierw wysyła SIGTERM;
+po 3 sekundach wymusza zakończenie pozostałych procesów przez SIGKILL.
+Zwykłe sesje terminalowe i agenci LLM pozostają otwarte.
+
+Zatrzymana usługa nie jest automatycznie wznawiana przez `Restart=always`.
+Komenda nie wyłącza autostartu po ponownym uruchomieniu komputera.
+Jeśli brakuje uprawnień do usługi systemowej lub procesu innego użytkownika,
+polecenie wypisuje błąd i zwraca kod niezerowy. Uruchom `sudo systemctl stop`
+dla wskazanych jednostek systemowych; procesy innych użytkowników mogą
+wymagać `sudo coterminal stop`. Ponowne uruchomienie własnego demona: `make start`.
 
 ---
 
